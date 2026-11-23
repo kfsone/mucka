@@ -142,6 +142,8 @@ internal sealed class ResetClock : IDisposable
         bool wasDiscovering;
         lock (_lock)
         {
+            if (_disposed)
+                return;
             wasDiscovering = _phase == ResetPhase.Discovering;   // double-enter without an exit
             ResetStateLocked();
             _inGame = true;
@@ -156,6 +158,8 @@ internal sealed class ResetClock : IDisposable
         bool wasDiscovering;
         lock (_lock)
         {
+            if (_disposed)
+                return;
             wasDiscovering = _phase == ResetPhase.Discovering;
             ResetStateLocked();
             CancelTimerLocked();
@@ -192,7 +196,7 @@ internal sealed class ResetClock : IDisposable
         string? note = null;
         lock (_lock)
         {
-            if (!_inGame || !fresh || serverMinutes is not int v || v < 0)
+            if (_disposed || !_inGame || !fresh || serverMinutes is not int v || v < 0)
                 return;
 
             _lastFreshReplyMs = replyMs;
@@ -224,11 +228,21 @@ internal sealed class ResetClock : IDisposable
                 _hiMs = cHi;
                 _phase = _locked ? ResetPhase.CoarseOnly : ResetPhase.Coarse;
             }
-            else if (cLo >= hi)
+            else if (cLo >= hi && cLo - hi >= ResetJumpMs)
             {
                 // TIME WENT UP - a server reset event (main -> finish-up, or -> new cycle). Re-anchor.
+                note = $"reset: reading v={v} is {(cLo - hi) / 1000.0:F1}s above the window; re-anchored";
                 ReAnchorLocked(cLo, cHi);
                 _phase = _locked ? ResetPhase.CoarseOnly : ResetPhase.Coarse;
+            }
+            else if (cLo >= hi)
+            {
+                // Just above the window: a routine reading is folded at its reply time with no RTT/2
+                // correction, so its reply latency alone can put it above a tight window. Not a reset
+                // (those jump by half a minute or more) - treated like an early decrement below.
+                note = ReopenLocked(cLo, cHi,
+                    $"reset-lock contradicted (late reading?): reading v={v} is {cLo - hi} ms above the locked window",
+                    $"late reading mid-discovery: reading v={v} is {cLo - hi} ms above the window; pass ended");
             }
             else if (cHi <= lo)
             {
@@ -236,22 +250,9 @@ internal sealed class ResetClock : IDisposable
                 // reading's reply-time bias inflating lo past an RTT/2-corrected sample's cHi.
                 // Never treated as a firing; but if we were locked it means the lock is wrong -
                 // annotate, reopen, re-verify.
-                if (_phase == ResetPhase.Locked || _locked)
-                {
-                    note = $"reset-lock contradicted (early decrement?): reading v={v} is below the locked window";
-                    _locked = false;
-                }
-                else if (_phase == ResetPhase.Discovering)
-                {
-                    note = $"early decrement mid-discovery: reading v={v} is below the window; pass ended";
-                }
-                // ALWAYS end an active pass here (like the upward-jump re-anchor does) - flipping
-                // Discovering->Coarse directly here would orphan the channel hold, leaving the
-                // routine heartbeat suppressed for the rest of the session.
-                EndDiscoveryLocked();
-                _loMs = cLo;
-                _hiMs = cHi;
-                if (_phase != ResetPhase.CoarseOnly) _phase = ResetPhase.Coarse;
+                note = ReopenLocked(cLo, cHi,
+                    $"reset-lock contradicted (early decrement?): reading v={v} is below the locked window",
+                    $"early decrement mid-discovery: reading v={v} is below the window; pass ended");
             }
             else if (_phase == ResetPhase.Locked)
             {
@@ -271,6 +272,36 @@ internal sealed class ResetClock : IDisposable
         if (note is not null) DiagnosticNote?.Invoke(note);
         if (rec is ResetObservation r) ObservationRecorded?.Invoke(r);
         EstimateChanged?.Invoke();
+    }
+
+    /// <summary>How far above the window a reading may sit and still be a late reading and not a
+    /// reset: a reset moves the window by half a minute or more.</summary>
+    private const long ResetJumpMs = 30_000;
+
+    /// <summary>
+    /// A reading that contradicts the window without being a reset. If locked, the lock is wrong:
+    /// unlock so discovery can verify it again. An active pass ends either way - flipping
+    /// Discovering->Coarse directly would orphan the channel hold, leaving the routine heartbeat
+    /// suppressed for the rest of the session. The window becomes the reading's own.
+    /// </summary>
+    /// <returns>The note for the capture log, or null when there was nothing to annotate.</returns>
+    private string? ReopenLocked(long cLo, long cHi, string lockedNote, string discoveryNote)
+    {
+        string? note = null;
+        if (_phase == ResetPhase.Locked || _locked)
+        {
+            note = lockedNote;
+            _locked = false;
+        }
+        else if (_phase == ResetPhase.Discovering)
+        {
+            note = discoveryNote;
+        }
+        EndDiscoveryLocked();
+        _loMs = cLo;
+        _hiMs = cHi;
+        if (_phase != ResetPhase.CoarseOnly) _phase = ResetPhase.Coarse;
+        return note;
     }
 
     private void ReAnchorLocked(long cLo, long cHi)
@@ -294,7 +325,7 @@ internal sealed class ResetClock : IDisposable
     {
         lock (_lock)
         {
-            if (!_inGame) return;
+            if (_disposed || !_inGame) return;
             long reset = arrivalMs + (long)_o.FinishUpDuration.TotalMilliseconds - (long)(_rttEstMs / 2);
             _loMs = reset - 300;
             _hiMs = reset + 300;
@@ -313,7 +344,7 @@ internal sealed class ResetClock : IDisposable
     // Drive transitions and sampling. No-op once locked.
     private void PumpLocked(long nowMs)
     {
-        if (!_inGame || _sampleInFlight || _locked)
+        if (_disposed || !_inGame || _sampleInFlight || _locked)
             return;
         if (_loMs is not long lo || _hiMs is not long hi)
             return;
@@ -477,7 +508,7 @@ internal sealed class ResetClock : IDisposable
 
     private void ReArmTimerLocked(long nowMs, long atMs)
     {
-        if (!_o.SelfSchedule || _timer is null)
+        if (_disposed || !_o.SelfSchedule || _timer is null)
             return;
         long delay = Math.Max(1, atMs - nowMs);
         _timer.Change(TimeSpan.FromMilliseconds(delay), Timeout.InfiniteTimeSpan);
@@ -485,7 +516,7 @@ internal sealed class ResetClock : IDisposable
 
     private void CancelTimerLocked()
     {
-        if (_o.SelfSchedule)
+        if (_o.SelfSchedule && !_disposed)
             _timer?.Stop();
     }
 
@@ -495,7 +526,7 @@ internal sealed class ResetClock : IDisposable
     {
         lock (_lock)
         {
-            if (!_inGame)
+            if (_disposed || !_inGame)
                 return;
             HandleTimeoutLocked();
             PumpLocked(_monoNow());
@@ -507,6 +538,8 @@ internal sealed class ResetClock : IDisposable
     {
         lock (_lock)
         {
+            if (_disposed)
+                return;
             _disposed = true;
             _timer?.Stop();
         }

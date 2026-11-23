@@ -96,6 +96,41 @@ public class StaleProbeTests : IDisposable
         Feed(" has just arrived.\r\n");
     }
 
+    /// <summary>The Feed thread can still deliver a hint after Dispose; it must not build a timer that
+    /// nothing will ever dispose.</summary>
+    [Fact]
+    public void AHintAfterDispose_CreatesNoTimer()
+    {
+        EnterGameModeAndSettle();
+        var created = 0;
+        var inner = _session.SessionTimerFactory;
+        _session.SessionTimerFactory = callback => { created++; return inner(callback); };
+
+        _session.Dispose();
+        Feed(C03ItemArriving);
+        Feed(C08WeaponChange);
+
+        Assert.Equal(0, created);
+    }
+
+    /// <summary>A game-mode entry fed after Dispose (a second login on a torn-down session) must not
+    /// start the heartbeat again: a timer nothing disposes would keep probing for good.</summary>
+    [Fact]
+    public void AGameModeEntryAfterDispose_StartsNoHeartbeat()
+    {
+        var created = 0;
+        var inner = _session.SessionTimerFactory;
+        _session.SessionTimerFactory = callback => { created++; return inner(callback); };
+        _session.Dispose();
+
+        Feed(GameModeEntry);
+        _session.UpdateFesInterval(TimeSpan.FromSeconds(30));
+        Advance(TimeSpan.FromSeconds(120));
+
+        Assert.Equal(0, created);
+        Assert.Equal(0, CountSent(FullProbe));
+    }
+
     [Fact]
     public void StatsHint_NeverFiresOffCadenceProbe()
     {

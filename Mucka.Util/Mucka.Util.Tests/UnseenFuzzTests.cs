@@ -1,3 +1,4 @@
+using MudSharp.Tests.Fixtures;
 using Mucka.Combat;
 using MudSharp.Combat;
 using MudSharp.Models;
@@ -79,7 +80,7 @@ public sealed class UnseenFuzzTests
 
         public void Emit(string text, LineKind kind = LineKind.Normal, Creature? swingTruth = null, bool neutral = false)
         {
-            var line = new StyledLine([new StyledSpan(text, TextStyle.Default)], kind: kind);
+            var line = CombatWire.Line(text, kind);
             Steps.Add((neutral ? "neutral" : "line", line));
             Transcript.Add(text);
             if (swingTruth is { } c)

@@ -277,14 +277,7 @@ public partial class GamePage
 
     private void AttachMacMetronomeHit()
     {
-        // Positioned from the track the canvas draws the switch against, so it cannot drift off it.
-        var (_, _, bottom, _) = CombatRailView.TickTrackDp(RailContentWidthDp, RailShowStats);
-        const double sizeDp = 24.0;
-        const double rightInsetDp = 6.0;
-        const double verticalNudgeDp = 2.0;
-        CombatMetronomeHit.WidthRequest = sizeDp;
-        CombatMetronomeHit.HeightRequest = sizeDp;
-        CombatMetronomeHit.Margin = new Thickness(0, 0, rightInsetDp, bottom - (sizeDp / 2.0) + verticalNudgeDp);
+        PlaceCombatMetronomeHit();
         CombatMetronomeHit.IsVisible = true;
 
         // The metronome is on by default and a default raises no change, so adopt it here.

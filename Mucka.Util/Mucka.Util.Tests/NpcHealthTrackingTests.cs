@@ -1,3 +1,4 @@
+using MudSharp.Tests.Fixtures;
 using MudSharp.Combat;
 using MudSharp.Models;
 using Mucka.Combat;
@@ -13,7 +14,7 @@ public sealed class NpcHealthTrackingTests
 {
     private static readonly DateTime T0 = new(2026, 8, 10, 3, 0, 0, DateTimeKind.Utc);
 
-    private static StyledLine Line(string text) => new([new StyledSpan(text, TextStyle.Default)]);
+    private static StyledLine Line(string text) => CombatWire.Line(text);
 
     private static List<CombatEvent> Observe(params string[] lines)
     {

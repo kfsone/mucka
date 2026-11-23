@@ -3,14 +3,10 @@ using MudSharp.Models;
 namespace MudSharp.Tests.Fixtures;
 
 /// <summary>
-/// Tests for the game-prompt preamble suppression:
-/// all-asterisk lines (prompt preamble separators) that arrive with a trailing newline
-/// in game mode must be fully suppressed -- no LineReady event fires. This mirrors
-/// Clio's prompt_allowed state machine (telnet.l:438-444).
-///
-/// Also tests the wire-format C01-based prompt preamble -- which arrives WITHOUT a
-/// trailing newline -- so its text must never accumulate in the span buffer and leak
-/// into the next real game line. "The prompt" is the ENTIRE outer C01 container
+/// Tests for the game prompt: in game mode it is the C01 container, which arrives WITHOUT a
+/// trailing newline, so its text must never accumulate in the span buffer and leak into the next
+/// real game line. A complete line of asterisks is ordinary game text and is shown.
+/// "The prompt" is the ENTIRE outer C01 container
 /// ("invisibility brackets around the prompt", mud2_fe4 codes section), and is contextual:
 ///   visible:    {C01}{C255}{C01}{C02}{C255}*{C255}{C255}          -> "*"
 ///   invisible:  {C01}{C255}({C01}{C02}{C255}*{C255}){C255}        -> "(*)"
@@ -68,29 +64,35 @@ public class GamePromptTests
     private static byte[] WithPrompt(string text)
         => [..System.Text.Encoding.Latin1.GetBytes(text), ..WirePromptPreamble];
 
+    // In game mode the prompt is the C01 container and nothing else: a complete line made only of
+    // asterisks is the game's own text (a banner, a note, a divider) and is shown. Across every
+    // recorded run no such line arrives as a prompt, and game mode exists only where the C1 codes do.
+
     [Fact]
-    public void AllAsteriskLine_InGameMode_Suppressed()
+    public void AllAsteriskLine_InGameMode_IsAnOrdinaryLine()
     {
         var h = InGameMode();
         h.Feed("*\n");
-        Assert.Empty(h.Lines);
+        var line = Assert.Single(h.Lines);
+        Assert.False(line.IsPartial);
+        Assert.Equal("*", line.PlainText);
     }
 
     [Fact]
-    public void MultipleAsterisksNewline_InGameMode_Suppressed()
+    public void MultipleAsterisksNewline_InGameMode_IsAnOrdinaryLine()
     {
         var h = InGameMode();
         h.Feed("*********\n");
-        Assert.Empty(h.Lines);
+        Assert.Equal("*********", Assert.Single(h.Lines).PlainText);
     }
 
     [Fact]
-    public void RepeatedAsterisksPrompts_InGameMode_BothSuppressed()
+    public void RepeatedAsteriskLines_InGameMode_AreBothShown()
     {
         var h = InGameMode();
         h.Feed("*\n");
         h.Feed("*\n");
-        Assert.Empty(h.Lines);
+        Assert.Equal(2, h.Lines.Count);
     }
 
     [Fact]
@@ -133,7 +135,6 @@ public class GamePromptTests
     [Fact]
     public void EmptyLineNewline_InGameMode_EmittedAsComplete()
     {
-        // An empty line (just \n) has no spans -- SpansAreAllAsterisks returns false.
         var h = InGameMode();
         h.Feed("\n");
         Assert.Single(h.Lines);
@@ -141,13 +142,13 @@ public class GamePromptTests
     }
 
     [Fact]
-    public void AsterisksNewlineAfterGameLine_InGameMode_OnlyGameLineEmitted()
+    public void AsterisksNewlineAfterGameLine_InGameMode_BothLinesEmitted()
     {
         var h = InGameMode();
         h.Feed("You see a wizard here.\n");
         h.Feed("*\n");
-        Assert.Single(h.Lines);
-        Assert.False(h.Lines[0].IsPartial);
+        Assert.Equal(["You see a wizard here.", "*"], h.Lines.Select(l => l.PlainText));
+        Assert.All(h.Lines, l => Assert.False(l.IsPartial));
     }
 
     // -- Wire-format C01-based prompt preamble tests --
@@ -312,7 +313,7 @@ public class GamePromptTests
         var h = InGameMode();
         h.Feed(System.Text.Encoding.Latin1.GetBytes("You have killed the billy goat."));
         h.Feed(0x0D, 0x00, 0x0D, 0x0A);
-        h.Feed(WithPrompt("(Persona saved on +118 = 12,459).\n"));
+        h.Feed(WithPrompt("(Persona saved on +118 = " + StatCodes.Score("12,459") + ").\n"));
 
         Assert.Equal(["+118", "frame"], h.ScoringOrder);
     }

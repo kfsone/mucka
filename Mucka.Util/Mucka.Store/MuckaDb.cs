@@ -81,11 +81,21 @@ public static class MuckaDb
         // lose the last transaction or two, which is a couple of swings and the open wire batch.
         Execute(connection, "PRAGMA synchronous=NORMAL;");
         Execute(connection, "PRAGMA foreign_keys=ON;");
-        // There is one client writer, so this no longer arbitrates between writers. It covers a
-        // READER overlapping the writer - a warm-up query, or an offline tool - and a second instance
-        // of the client. Five seconds is far longer than any commit here takes.
-        Execute(connection, "PRAGMA busy_timeout=5000;");
+        SetBusyTimeout(connection);
     }
+
+    /// <summary>
+    /// How long a connection waits on SQLite's lock before reporting busy. There is one client writer,
+    /// so this does not arbitrate between writers: it covers a reader overlapping the writer (a warm-up
+    /// query, or an offline tool) and a second instance of the client. Far longer than any commit here
+    /// takes. The one value every short-lived connection of the client uses.
+    /// </summary>
+    public const int BusyTimeoutMs = 5000;
+
+    /// <summary>Sets <c>busy_timeout</c> on an open connection: <see cref="BusyTimeoutMs"/> unless
+    /// <paramref name="milliseconds"/> says otherwise.</summary>
+    public static void SetBusyTimeout(SqliteConnection connection, int milliseconds = BusyTimeoutMs)
+        => Execute(connection, $"PRAGMA busy_timeout={milliseconds};");
 
     /// <summary>The read-only connection string <see cref="OpenRead"/> uses.</summary>
     public static string ReadConnectionString(string path)

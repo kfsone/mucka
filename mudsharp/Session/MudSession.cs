@@ -39,6 +39,8 @@ public sealed class MudSession : IDisposable
     // the who-list name caches, which are only touched on the Feed thread.
     private StaleStats _staleFlags;
     private ISessionTimer? _staleTimer;
+    // Set by Dispose under _fesLock; the probe timers are not created again after it.
+    private bool _probeTimersDisposed;
     private bool _staleArmed;
     private DateTime _lastProbeSentUtc;
     // Last FES send drives wake detection: only a fresh stats reply proves a probe was answered.
@@ -560,7 +562,7 @@ public sealed class MudSession : IDisposable
         {
             _fesInterval = interval;
             StopFesTimerLocked();
-            if (InGameMode && _fesInterval > TimeSpan.Zero)
+            if (!_probeTimersDisposed && InGameMode && _fesInterval > TimeSpan.Zero)
             {
                 _nextRoutineProbeUtc = ProbeClock() + _fesInterval;
                 _fesTimer = SessionTimerFactory(SendFesSubscription);
@@ -705,6 +707,7 @@ public sealed class MudSession : IDisposable
         StopFesTimer();
         lock (_fesLock)
         {
+            _probeTimersDisposed = true;
             StopStaleProbeLocked();
             _staleTimer?.Dispose();
             _staleTimer = null;
@@ -750,12 +753,57 @@ public sealed class MudSession : IDisposable
             TryCancelSpokenDreamword(line);
         // Before Observe: a dark room anonymises every Creature line, so the tracker has to know
         // before it classifies anything that arrives after the line saying so.
-        NoteDarknessLine(line);
-        _combat.Observe(line, CombatClock());
+        // Each stage is contained on its own, so a stage that throws costs that stage's reading of the
+        // line and never the line or the read loop. See LineHandlerFaulted.
+        try { NoteDarknessLine(line); }
+        catch (Exception ex) when (ReportLineFault(ex)) { }
+        try { _combat.Observe(line, CombatClock()); }
+        catch (Exception ex) when (ReportLineFault(ex)) { }
         // After _combat.Observe, so InCombat already reflects any fight this very line opened.
-        NoteInventoryChangeLine(line);
-        NoteMailLine(line);
-        LineReady?.Invoke(line);
+        try { NoteInventoryChangeLine(line); }
+        catch (Exception ex) when (ReportLineFault(ex)) { }
+        try { NoteMailLine(line); }
+        catch (Exception ex) when (ReportLineFault(ex)) { }
+        RaiseLineReady(line);
+    }
+
+    /// <summary>
+    /// A stage of line delivery, or a <see cref="LineReady"/> handler, threw on the Feed thread. Raised
+    /// instead of the exception ending the read loop, which would drop the connection over a line.
+    /// With no subscriber nothing is contained and the exception propagates, so a test sees a bug
+    /// that production logs.
+    /// </summary>
+    public event Action<Exception>? LineHandlerFaulted;
+
+    /// <summary>Exception filter: reports <paramref name="ex"/> and returns true when something is
+    /// listening, so the catch takes it; false leaves it uncaught.</summary>
+    private bool ReportLineFault(Exception ex)
+    {
+        var handler = LineHandlerFaulted;
+        if (handler is null)
+            return false;
+        try { handler(ex); }
+        catch { }
+        return true;
+    }
+
+    /// <summary>Raises <see cref="LineReady"/> one handler at a time when <see cref="LineHandlerFaulted"/>
+    /// has a subscriber, so a handler that throws does not stop the ones after it.</summary>
+    private void RaiseLineReady(StyledLine line)
+    {
+        var handlers = LineReady;
+        if (handlers is null)
+            return;
+        if (LineHandlerFaulted is null)
+        {
+            handlers(line);
+            return;
+        }
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try { ((Action<StyledLine>)handler)(line); }
+            catch (Exception ex) when (ReportLineFault(ex)) { }
+        }
     }
 
     // Before the game starts the read loop emits whatever is buffered after every socket read, and a
@@ -1070,7 +1118,7 @@ public sealed class MudSession : IDisposable
         lock (_fesLock)
         {
             _lastProbeReplyUtc = ProbeClock();   // nothing is stale yet
-            if (_fesInterval > TimeSpan.Zero)
+            if (!_probeTimersDisposed && _fesInterval > TimeSpan.Zero)
             {
                 // First beat populates everything: mark the FEI panel dirty so the entry probe is
                 // the full FES,FEW,FEI.
@@ -1484,6 +1532,8 @@ public sealed class MudSession : IDisposable
         {
             delay = TimeSpan.FromMilliseconds(toTick) + _options.InventoryProbeTickClearance;
         }
+        if (_probeTimersDisposed)
+            return;
         _creatureValueProbeTimer ??= SessionTimerFactory(OnCreatureValueProbeDeadline);
         _creatureValueProbeTimer.Change(delay, Timeout.InfiniteTimeSpan);
     }
@@ -1892,6 +1942,8 @@ public sealed class MudSession : IDisposable
         if (_setupWindowActive) return;
         lock (_fesLock)
         {
+            if (_probeTimersDisposed)
+                return;
             _roomFexProbeTimer ??= SessionTimerFactory(OnRoomFexProbeDeadline);
             _roomFexProbeTimer.Change(_options.RoomEntryFexProbeDelay, Timeout.InfiniteTimeSpan);
         }
@@ -2087,7 +2139,7 @@ public sealed class MudSession : IDisposable
     /// </summary>
     private void NoteDarknessLine(StyledLine line)
     {
-        if (line.IsPartial)
+        if (line.IsPartial || line.IsPlayerAuthored || line.IsEcho)
             return;
         var text = line.PlainText;
         if (string.IsNullOrEmpty(text))
@@ -2170,7 +2222,7 @@ public sealed class MudSession : IDisposable
         if (kinds == StaleStats.None) return;
         lock (_fesLock)
         {
-            if (_fesInterval <= TimeSpan.Zero || !InGameMode)
+            if (_probeTimersDisposed || _fesInterval <= TimeSpan.Zero || !InGameMode)
                 return;
             // Record ALL hinted categories - the routine beat composes FEI from the Inventory flag,
             // so the fact must be kept even when no off-cadence probe fires (e.g. beat imminent).
@@ -2257,13 +2309,16 @@ public sealed class MudSession : IDisposable
     /// bytes - never from input handling, which is why the combat and game-mode gates come before
     /// the regexes.
     ///
+    /// <para>Read only from a line that holds no code. Wire table, 1,165,007 lines replayed: the four
+    /// wordings are 38,346 lines, all with no code; one carries only a 99 colour on the item name.</para>
+    ///
     /// <para><b>In combat only.</b> That is where the measurement lives and where a stale strength
     /// reading costs the player something. Out of combat the routine heartbeat is soon enough, and a
     /// player emptying a hoard into a container would otherwise spend a tick per item.</para>
     /// </summary>
     private void NoteInventoryChangeLine(StyledLine line)
     {
-        if (!InGameMode || line.IsPartial || !_combat.InCombat)
+        if (!InGameMode || line.IsPartial || line.IsPlayerAuthored || !_combat.InCombat || !line.HasNoCode)
             return;
         if (!InventoryChangeLines.IsChange(line.PlainText))
             return;
@@ -2310,6 +2365,8 @@ public sealed class MudSession : IDisposable
         {
             delay = TimeSpan.FromMilliseconds(toTick) + _options.InventoryProbeTickClearance;
         }
+        if (_probeTimersDisposed)
+            return;
         _inventoryProbeTimer ??= SessionTimerFactory(OnInventoryProbeDeadline);
         _inventoryProbeTimer.Change(delay, Timeout.InfiniteTimeSpan);
     }

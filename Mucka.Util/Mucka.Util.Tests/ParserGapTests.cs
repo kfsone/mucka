@@ -1,3 +1,4 @@
+using MudSharp.Tests.Fixtures;
 using MudSharp.Combat;
 using MudSharp.Models;
 using Mucka.Combat;
@@ -13,7 +14,7 @@ public sealed class ParserGapTests
 {
     private static readonly DateTime T0 = new(2026, 8, 10, 15, 0, 0, DateTimeKind.Utc);
 
-    private static StyledLine Line(string text) => new([new StyledSpan(text, TextStyle.Default)]);
+    private static StyledLine Line(string text) => CombatWire.Line(text);
 
     /// <summary>The frame prompt as the parser delivers it - a PARTIAL line, and in game mode the
     /// only one. It is how CombatTracker sees a frame boundary at all.</summary>
@@ -23,12 +24,12 @@ public sealed class ParserGapTests
     /// <summary>A line the server tagged C08.10/11/12 - "a fight ended", whatever the sentence
     /// says. See LineKind.FightEnd.</summary>
     private static StyledLine FightEndLine(string text) =>
-        new([new StyledSpan(text, TextStyle.Default)], kind: LineKind.FightEnd);
+        CombatWire.Line(text, LineKind.FightEnd);
 
     /// <summary>A line the server tagged 08.00 - "a fight started", whatever the sentence says. See
     /// LineKind.FightStart. On the wire: <c>[A3][9B]</c> in front of every opening.</summary>
     private static StyledLine FightStartLine(string text) =>
-        new([new StyledSpan(text, TextStyle.Default)], kind: LineKind.FightStart);
+        CombatWire.Line(text, LineKind.FightStart);
 
     /// <summary>A line the server tagged C04.00.05 - "Normal creatures becoming invisible". On the
     /// wire: <c>[9F][9B][A0]</c> in front of "The man fades from view."</summary>

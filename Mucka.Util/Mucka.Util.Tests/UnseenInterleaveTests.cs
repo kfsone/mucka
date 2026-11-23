@@ -1,3 +1,4 @@
+using MudSharp.Tests.Fixtures;
 using Mucka.Combat;
 using MudSharp.Combat;
 using MudSharp.Models;
@@ -19,7 +20,7 @@ public sealed class UnseenInterleaveTests
     private static readonly DateTime T0 = new(2026, 10, 15, 22, 50, 56, DateTimeKind.Utc);
 
     private static StyledLine Line(string text, LineKind kind = LineKind.Normal) =>
-        new([new StyledSpan(text, TextStyle.Default)], kind: kind);
+        CombatWire.Line(text, kind);
 
     private static string Play(string[] steps)
     {

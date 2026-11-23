@@ -621,6 +621,11 @@ public sealed class ConnectViewModel : BaseViewModel
         ProgressText = $"Connecting to {Host.Trim()}...";
         IsConnecting = true;
         OnPropertyChanged(nameof(CanConnect));
+        // The connection owns a store writer, a temporary replay database and, once connected, a
+        // socket. Until Connected hands it over, this method owns all of them and disposes the lot on
+        // every way out that is not the hand-over.
+        MuckaConnection? conn = null;
+        var handedOver = false;
         try
         {
             var accountId = AccountId.Trim();
@@ -701,7 +706,7 @@ public sealed class ConnectViewModel : BaseViewModel
             // The profile keeps its stored name; what the shell is shown depends on the login kind.
             var shellLogin = Mucka.Commands.ShellLogin.For(loginName, TelnetLoginEnabled && accountId.Length > 0);
             var netTimes = await SettingsStore.GetNetTimesAsync();
-            var conn = await Task.Run(() => new MuckaConnection(
+            conn = await Task.Run(() => new MuckaConnection(
                 autoLogin ? accountId : null,
                 autoLogin ? resolvedPassword : null,
                 windowCols,
@@ -718,6 +723,7 @@ public sealed class ConnectViewModel : BaseViewModel
                 await SaveCurrentProfileAsync(profile);
             }
 
+            handedOver = true;
             Connected?.Invoke(conn, profile);
 
             // After the session has been handed over, not before: a keychain that stops to ask the
@@ -737,8 +743,25 @@ public sealed class ConnectViewModel : BaseViewModel
         }
         finally
         {
+            if (conn is not null && !handedOver)
+                await DisposeUnclaimedAsync(conn);
             IsConnecting = false;
             OnPropertyChanged(nameof(CanConnect));
+        }
+    }
+
+    /// <summary>Disposes a connection that was never handed to the game page: its writer drains and
+    /// stamps the run's <c>ended_ms</c>, its replay database is deleted, and its socket closes. Off
+    /// the UI thread, because disposing the store waits for its writer.</summary>
+    private static async Task DisposeUnclaimedAsync(MuckaConnection conn)
+    {
+        try
+        {
+            await Task.Run(() => conn.DisposeAsync().AsTask());
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("ConnectDisposeUnclaimed", ex);
         }
     }
 

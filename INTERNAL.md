@@ -1,10 +1,10 @@
 Project:      mucka  ("a muddy client")
-Intent:       Win/Droid realization of 'Clio' MUD telnet-client (G:/Source/clio-1.8a/...)
+Intent:       Windows, Android and Mac Catalyst realization of 'Clio' MUD telnet-client (G:/Source/clio-1.8a/...)
 Scope:        MUD2 only; full/correct telnet/FES/ansi/color/sound support
-Audience:     Me, my wife, my daughter, two friends
-Long term:    No: just the five of us
-Status:       Pre-alpha, unreleased
-Platforms:    Windows 11, Android
+Audience:     Me, my wife, my daughter, two friends; releases are public on GitHub, so strangers run it too
+Long term:    Nothing is promised beyond the five of us
+Status:       Released on GitHub
+Platforms:    Windows 11 (first), Android (second), Mac Catalyst (third)
 Developers:   AI agents only. Human involvement as Project Lead/Senior Producer only
 Team Size:    Reiterating this is an ALL AI translation/port of Clio
 Tooling:      Visual Studio 2022, net10 sdk
@@ -21,8 +21,11 @@ Senior Producer (Oliver "kfsone" Smith) notes:
 
 mucka logs every byte of every session into `~/.mucka/mucka.db`, always, with nothing to arm and no
 setting to forget. One row per record in `wire`: when, which direction, and `data` - the server's own
-bytes, verbatim and uncompressed, with nothing wrapped around them. `SELECT data FROM wire` prints
-the line, and a `strings` pass over the file reads as MUD2 text. See `docs/persistence-design.md`.
+bytes as they arrived, uncompressed, with nothing wrapped around them. `SELECT data FROM wire` prints
+the line, and a `strings` pass over the file reads as MUD2 text. The heal, the unwrap and the Logs
+page's trim may later rewrite or remove rows when the player's needs call for it; a row so changed
+is a view of the capture and not evidence (CLAUDE.md, "What counts as evidence"). See
+`docs/persistence-design.md`.
 
 The loose transcripts this used to write are gone. What remains is one committed capture,
 `mudsharp.Tests/Fixtures/Data/wyvern-poison-death.c1`, replayed by three test projects through the

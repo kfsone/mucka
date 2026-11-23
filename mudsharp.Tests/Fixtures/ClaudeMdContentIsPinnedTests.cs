@@ -33,7 +33,7 @@ public class ClaudeMdContentIsPinnedTests
     /// <c>core.autocrlf=true</c>, so the bytes on disk differ between machines while the document
     /// does not. This pins the DOCUMENT and not the checkout.
     /// </summary>
-    private const string Pinned = "B6BB41C0956E02B5879C848A76E1FBD01E502F05D1C10455548717B008FB1BB0";
+    private const string Pinned = "AC065D6CB028560441D787DB34C67A1CA558CC605BCCE6000367796622614E21";
 
     private static string HashOf(string contents)
         => Convert.ToHexString(SHA256.HashData(

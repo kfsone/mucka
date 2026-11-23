@@ -196,6 +196,9 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > mucka-release.jks
             echo "HAVE_KEYSTORE=true" >> "$GITHUB_ENV"
+          elif [ "${{ startsWith(github.ref, 'refs/tags/') }}" = "true" ]; then
+            echo "::error title=Android keystore missing::ANDROID_KEYSTORE_BASE64 is empty on tag build ${{ github.ref_name }}; refusing to publish an unsigned APK. Set the ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD and ANDROID_STORE_PASSWORD repository secrets and re-run."
+            exit 1
           fi
 
       - name: Publish

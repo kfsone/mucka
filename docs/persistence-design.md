@@ -25,12 +25,22 @@ survives.
 
 These came from the operator and are decisions, not options.
 
+DECISION Client usability outranks raw-capture purity. The heal, the unwrap and the trim may rewrite
+or remove a player's stored `wire` rows when the player's needs call for it, and those rows are the
+player's data, not evidence by being stored. The rejected option is a byte-exact wire log that no
+pass may touch: a log the player cannot afford to keep or read serves nobody, and a capture that has
+to stay byte-exact is exported (`RunTransfer`) or committed as a fixture first. CLAUDE.md, "What
+counts as evidence", carries the same decision and the rule that follows from it.
+
 - One database. Wire log, clogs, combat - all of it, one file: `~/.mucka/mucka.db`.
 - Logging is not optional. There is no `logwiresession` setting, no hand-armed capture and no UI
   for either.
-- The wire log is tidied by two kinds of pass, described under "Wire log upkeep": one the client
-  starts itself, which changes no byte, and the ones the player starts from the Logs page, which are
-  reversible until they are deleted for good.
+- The wire log is tidied by two kinds of pass, described under "Wire log upkeep": the ones the client
+  starts itself (the heal joins the reads of a unit; the unwrap rewrites rows whose lines the server
+  wrapped, keeping no copy) and the ones the player starts from the Logs page (the trim, reversible
+  until it is deleted for good). Client usability outranks raw-capture purity: a pass may rewrite or
+  remove stored rows when the player's needs call for it, and the rows are the player's data, not
+  evidence by being stored (CLAUDE.md, "What counts as evidence").
   Consolidating text so that beyond a few weeks the store no longer holds raw literal text is not
   done.
 
@@ -42,9 +52,17 @@ The parse-once layer is the *clog* content - encounter events, stats snapshots, 
 creature values - which is parsed at capture time and lands in tables rather than in loose text
 files that every analysis pass has to re-read and re-interpret.
 
-The wire log is raw bytes (`wire.data`), one row per record. It is the ground truth, and
-running the client's own parsers over it offline is how the parsers get found to be wrong. A raw
-line is recoverable from it by decode.
+The wire log is raw bytes (`wire.data`), one row per record, as the tap wrote them. Running the
+client's own parsers over it offline is how the parsers get found to be wrong. A raw line is
+recoverable from it by decode, until a pass in "Wire log upkeep" has rewritten its row: the heal moves
+the bytes of a unit into its last row and takes that read's `ts_ms`, the unwrap changes the bytes of a
+row the server wrapped, and the trim removes rows. A row so changed is a view of the capture, and
+where an answer depends on read boundaries, arrival times or the server's own line ends it is not
+evidence. The run's markers cannot say which rows are views: `wire_healed_ms` is set for every run the
+live writer joins as well as for a run the heal joined, and `wire_unwrapped` has a row written at
+insert for a run that never held a wrapped row. A copy of the operator's database (239,665,152 bytes,
+528 runs) has `wire_healed_ms` on 523 runs and 523 `wire_unwrapped` rows. Only the rows a trim removed
+are recorded, in `trimmed`.
 
 A table of every line with its C1 codes does not exist. The parser does put the codes on the line:
 `StyledLine.Codes` holds, once each, the code of the innermost colour frame each run of the line's
@@ -155,8 +173,8 @@ The figures that bound the decision, measured 2026-09-14:
   76,633 Rx rows (9,668,270 bytes), 42,946 Tx rows (465,243 bytes - a typed command is about 11
   bytes), 342 annotations. Over 18.11 play-hours that is 0.156 KB/s.
 - **Writer contention** was a property of four independent writers, not of one file. This design
-  replaces them with one, which removes the collision `PRAGMA busy_timeout=5000` exists for rather
-  than adding to it. See "One writer" below.
+  replaces them with one, which removes the collision `busy_timeout` (`MuckaDb.BusyTimeoutMs`)
+  exists for rather than adding to it. See "One writer" below.
 - **Blast radius is per-table, not per-file.** With one schema policy (below) nothing in the code
   drops anything, and clearing the wire log is `DELETE FROM wire` run by hand.
 
@@ -237,8 +255,20 @@ things happened and a replay walks it.
 
 **A dead writer stops accepting.** If the writer thread falls over it sets a faulted flag,
 discards what is queued, and every producer's enqueue becomes a no-op. Without that, an unbounded
-channel with no reader is a memory leak whose size is the rest of the session. Retrying is not
-done: if the database cannot be written at all, a retry turns one failure into one a minute forever.
+channel with no reader is a memory leak whose size is the rest of the session.
+
+**A locked database is retried; nothing else is.** A batch that fails with SQLITE_BUSY or
+SQLITE_LOCKED - another process holds the write lock past the writer's wait - is rolled back and
+written again, whole and in order, after a backoff: `StoreWriterPolicy.Default` makes five attempts a
+quarter second apart, doubling. The batch stays in the writer's hands (`MuckaStore`'s `_batch`) and
+the rows queued meanwhile follow it. The store faults when the last attempt fails, and at once on
+any other error, because retrying a dead database or a schema bug turns one failure into one a
+minute forever. What an attempt waits is `MuckaDb.BusyTimeoutMs` in SQLite, and the writer's
+connection also takes it as its command timeout (`DefaultTimeout`, whole seconds): Microsoft.Data.Sqlite
+retries a busy statement itself until that timeout, whose documented default is 30 seconds. Observed
+with a lock held on a second connection: a 20 ms `busy_timeout` and the library's default command
+timeout produced no error in three seconds, and with a 1 s command timeout the three attempts
+ended in the fault after about three seconds.
 
 **One failure policy, not two.** A row that throws faults the store; there is no per-row catch that
 reports and carries on with the batch. That reads as resilience and is not: with one arbiter, the
@@ -262,9 +292,10 @@ writer never block each other; a crash mid-write rolls back to the last commit),
 `synchronous=NORMAL` (one fsync per checkpoint rather than per commit; the exposure is the last
 transaction or two), `foreign_keys=ON`.
 
-`busy_timeout` is 5000 ms. It does not arbitrate between two client writers - there is one - it
-covers a reader (a warm-up query, or an offline tool) overlapping the writer, and any second
-instance of the client the operator happens to start.
+`busy_timeout` is `MuckaDb.BusyTimeoutMs`, set on every connection by `MuckaDb.SetBusyTimeout`. It
+does not arbitrate between two client writers - there is one - it covers a reader (a warm-up query,
+or an offline tool) overlapping the writer, and any second instance of the client the operator
+happens to start. The writer's wait is the policy in "A locked database is retried" above.
 
 ### Open eagerly
 
@@ -301,15 +332,16 @@ for the rule that a script which has already been released is never edited.
   never again. It does only the thing no idempotent script can express - the two columns v0.20.0
   added by probe, because SQLite has no ADD COLUMN IF NOT EXISTS - and is frozen at that. Every
   database in the world therefore enters the journaled era at the same rung.
-- **A migration that deletes rows bounds itself by a frozen literal.** One does:
-  `0004_prune_unattributable.sql` removes fact rows older than the first record in the wire log,
-  so that "every fact row belongs to a login" is a property queries can rely on. The cut is the
-  literal instant, never `(SELECT MIN(ts_ms) FROM wire)` - clearing the wire log by hand is how
-  space is reclaimed here, and that RAISES the minimum, so a computed cut would destroy more
-  irreplaceable history every time an unrelated maintenance action ran. The script states what
-  the cut costs. Filling attribution, as opposed to pruning it, is `PersonaSessionBackfill.Run`,
-  which is idempotent and runs after migration because `Mucka.Store` has no game model and a DbUp
-  script cannot reach the parser.
+- **No migration deletes rows.** Pruning a player's data is a local action on the operator's own
+  file, never something shipped to a file nobody can see. `0004_prune_unattributable.sql` keeps its
+  name because the name is its key in the journal, and now only creates an index; a fact row with no
+  login stays, so "every fact row belongs to a login" is not a property queries may rely on. Filling
+  attribution is `PersonaSessionBackfill.Run`, which is idempotent and runs after migration because
+  `Mucka.Store` has no game model and a DbUp script cannot reach the parser. `RunTransfer` counts the
+  rows with no login in an import's source and leaves them behind.
+  enforced_by: `NoMigrationDeletesRowsTests`, which fails the build on a `DELETE` or a `DROP TABLE` in
+  any registered script. The two frozen scripts that already drop a table (a dead `lab_` table, and a
+  TEMP table the script made itself) are an explicit allowlist there.
 - **No `PRAGMA user_version`.** The journal is the version, and it records what actually ran rather
   than what someone asserted.
 
@@ -480,8 +512,8 @@ defaults to `mucka-export.db` in the data directory.
   selection, and it refuses to overwrite a file that exists. Filtering is import's job, because
   import cannot know where a file came from.
 - **Import is a start-up step, not a command.** A command inside a running client would write into
-  the live database under its live writer, and a write that waits past `busy_timeout` faults the
-  store for the rest of the session. `DatabaseImport` instead builds a new file beside the live
+  the live database under its live writer, and a write that is still locked after the writer's
+  last attempt (`StoreWriterPolicy`) faults the store for the rest of the session. `DatabaseImport` instead builds a new file beside the live
   one: it takes the database out of WAL mode, copies it with `VACUUM INTO`, merges the export into
   the copy, runs `integrity_check` and `foreign_key_check` on the result, and only then deletes
   `mucka.old.db`, renames `mucka.db` to `mucka.old.db` and the new file to `mucka.db`. Windows
@@ -733,8 +765,9 @@ per play-hour is unconditional in app data, and nothing prunes it.
 
 There are two, and confusing them is the trap this section exists to prevent.
 
-- The **wire log** is the always-on, byte-exact record: every byte of every session into `wire`,
-  nothing to arm and no setting. It is what evidence questions are answered from.
+- The **wire log** is the always-on record: every byte of every session into `wire` as it arrives,
+  nothing to arm and no setting. Evidence questions are answered from it for the runs no heal, unwrap
+  or trim has been over (see "What parse-once means here").
 - **`rec`** is the hand-armed, human-readable one: a plain-text transcript of the screen, governed by
   `docs/session-rec-design.md`. It is lossy by design and answers to the wire log, never the reverse.
 

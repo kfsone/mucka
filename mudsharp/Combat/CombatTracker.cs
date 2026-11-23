@@ -11,10 +11,22 @@ namespace MudSharp.Combat;
 /// "The X drops dead, poisoned..." and "The X has just passed on." arrive as bare untagged text at
 /// base scope.
 ///
-/// <para>The prose is what identifies WHICH creature, and there is no substitute for it. But the one
-/// tag this class does read, <see cref="LineKind.FightEnd"/> (C08.10/11/12), is what says a fight
-/// ended AT ALL, and it has been right every time the prose was not. Authority from the code,
-/// identity from the text.</para>
+/// <para>The prose is what identifies WHICH creature, and there is no substitute for it. But the C1
+/// code is what says what happened: <see cref="LineKind.FightEnd"/> (C08.10/11/12) says a fight
+/// ended AT ALL, and it has been right every time the prose was not. A sentence the wire shows
+/// always coded (start, hit, miss, they-hit, they-missed, kill, killed-you, creature flee, diagnose,
+/// the withdraw offers, the fight-end acknowledgement, the health rungs) is read only under its code
+/// (<see cref="Coded"/>). A sentence the game sends with no code (weapon, guard, item-move, the
+/// poison death and "has just passed on") is read only when the line holds none
+/// (<c>StyledLine.HasNoCode</c>). Authority from the code, identity from the text; the observed
+/// carriage of each sentence is in <see cref="Code"/>.</para>
+///
+/// <para>A text a player can have typed (<see cref="StyledLine.IsPlayerAuthored"/>) feeds nothing,
+/// and neither does the server's echo of a typed command, which arrives uncoded: a typed sentence is
+/// not a coded one. The echo of a typed no-code sentence holds no code either. The parser flags a line
+/// that ended in a bare CR LF (<see cref="StyledLine.IsEcho"/>), and <c>StyledLine.HasNoCode</c> is
+/// false for it. That flag also covers a few server texts that end that way (terminal-width notices,
+/// mail notice, banner and menu).</para>
 ///
 /// <para><b>What this class deliberately does NOT do:</b> it does not attempt to reconstruct
 /// per-fight damage/DPS/duration aggregates. This tracker's job is just to answer, live, "are we
@@ -84,6 +96,105 @@ namespace MudSharp.Combat;
 public sealed class CombatTracker
 {
     private readonly object _gate = new();
+
+    /// <summary>
+    /// The C1 codes that mark the combat sentences (mud2_FE4.txt, "08 Fight starts" and its
+    /// sub-codes; "11 19 DIAGNOSE spell"; "12 Information"). Every sentence is read under a guard:
+    /// <see cref="Coded"/> requires its code, <c>StyledLine.HasNoCode</c> requires none, and
+    /// <see cref="Marked"/> (two sentences) only refuses a conflicting one.
+    ///
+    /// <para>Observed carriage, wire table replayed through the parser (1,165,007 lines, 532 runs),
+    /// lines per sentence:</para>
+    /// <list type="bullet">
+    /// <item>Start, hit, miss, they-hit, they-missed, kill, killed-you, creature flee, diagnose: all under their code (<see cref="Coded"/>).</item>
+    /// <item>No code, 100%: GuardConfusion 39, WeaponSwitch 30, WeaponBroke 19, WeaponUnusable 25,
+    /// WeaponAlreadyInUse 71, WeaponEquip 554, NpcWeaponEquip 472, NpcDroppedDead 1, NpcPassedOn 2860,
+    /// WokenUp 334, items Dropped 15419, Taken 15788, Stowed 4313, Retrieved 2826. Six of these carry
+    /// only a 99 colour (a rainbow name).</item>
+    /// <item>08 12: FightEndOther 1035 of 1035. 08 07: WithdrawOffer 4 and NpcWithdrawOffer 104 of
+    /// 108. 08 10: PlayerMutualWithdraw 1 of 1. 08 09: LifeConcluding 2 of 2. 12 00: NpcHealth 12502 of 12502.</item>
+    /// <item>NpcFadedFromView: 04 00 5, 05 00 or 05 01 5, 11 00 3 (<see cref="FadeCoded"/>).
+    /// NpcRegainedVisibility: 04 00 1, 05 00 or 05 01 19, 11 01 11; it changes nothing, so it has no guard.</item>
+    /// <item>Never seen: MutualWithdraw, NpcKilledYouNarrative (<see cref="Marked"/>).</item>
+    /// </list>
+    /// </summary>
+    private static class Code
+    {
+        public static readonly C1Code FightStarts = new(8, 0);
+        public static readonly C1Code YouHit = new(8, 1);
+        public static readonly C1Code YouMissed = new(8, 2);
+        public static readonly C1Code TheyHit = new(8, 3);
+        public static readonly C1Code TheyMissed = new(8, 4);
+        public static readonly C1Code OfferToWithdraw = new(8, 7);
+        public static readonly C1Code YouKilled = new(8, 8);
+        public static readonly C1Code TheyKilledYou = new(8, 9);
+        public static readonly C1Code FightEndsWithdraw = new(8, 10);
+        public static readonly C1Code FightEndsFlee = new(8, 11);
+        public static readonly C1Code FightEndsOther = new(8, 12);
+        public static readonly C1Code Diagnose = new(11, 19);
+        public static readonly C1Code Information = new(12, 0);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="line"/> holds <paramref name="expected"/>: the C1 code comes first, and
+    /// the prose only names WHICH creature. For a sentence the wire shows always coded (see
+    /// <see cref="Code"/>) a line without the code is not read.
+    /// The server echoes the player's own typed command uncoded, so a typed
+    /// <c>You hit the rat17 (999-999).</c> arrives with no code and must not count as a hit.
+    /// </summary>
+    private static bool Coded(StyledLine line, C1Code expected) => line.Codes.Contains(expected);
+
+    /// <summary>
+    /// <see cref="Coded"/> for a flee sentence: under 08 11 "Fight ends - flee". A creature or player
+    /// seen leaving (<paramref name="mayBeSeenFleeing"/>) can also arrive in the presence family
+    /// instead (05 00 10 "Mortals seen fleeing"), which is read on its wording as it was before.
+    /// </summary>
+    private static bool CodedFlee(StyledLine line, bool mayBeSeenFleeing)
+    {
+        foreach (var code in line.Codes)
+            if (code == Code.FightEndsFlee || (mayBeSeenFleeing && code.Family == PresenceFamily))
+                return true;
+        return false;
+    }
+
+    /// <summary>The C1 family of a player seen arriving, leaving, fleeing (mud2_FE4.txt, "05 Mortals
+    /// appearing in a list").</summary>
+    private const int PresenceFamily = 5;
+
+    /// <summary>
+    /// Whether <paramref name="line"/> holds a code that carries "X fades from view" or "X has become
+    /// invisible!": the creatures family (04 00 05), the mortals and wizzes family (05 00 05, 05 01 05)
+    /// or a disabling spell start (11 00), the three places the wire table has the sentence.
+    /// </summary>
+    private static bool FadeCoded(StyledLine line)
+    {
+        foreach (var code in line.Codes)
+            if (code.Family is 4 or PresenceFamily || code == DisablingSpellStarts)
+                return true;
+        return false;
+    }
+
+    private static readonly C1Code DisablingSpellStarts = new(11, 0);
+
+    /// <summary>
+    /// Whether <paramref name="line"/> may be read as the sentence <paramref name="expected"/> marks:
+    /// it holds that code, or holds no code of the same family. Only for the two sentences the wire
+    /// table has never shown (the creature-side mutual withdraw and the narrative death), which keep
+    /// this check until a capture shows them under a code or under none.
+    /// <see cref="StyledLine.IsPlayerAuthored"/> is refused before any pattern runs.
+    /// </summary>
+    private static bool Marked(StyledLine line, C1Code expected)
+    {
+        var otherOfTheFamily = false;
+        foreach (var code in line.Codes)
+        {
+            if (code == expected)
+                return true;
+            if (code.Family == expected.Family)
+                otherOfTheFamily = true;
+        }
+        return !otherOfTheFamily;
+    }
 
     /// <summary>
     /// The creature as the OBJECT of a sentence ("... the man." / "... someone.") and as its
@@ -168,8 +279,12 @@ public sealed class CombatTracker
         $@"^You attack {NpcObject}, using the (?<weapon>.+?) as a weapon\.$", RegexOptions.Compiled);
     private static readonly Regex PlayerAttackStartUnarmed = new(
         $@"^You attack {NpcObject}\.$", RegexOptions.Compiled);
+    /// <summary>A damage or stamina figure. Bounded so the capture always fits an int: a longer run of
+    /// digits matches no combat pattern instead of overflowing a parse.</summary>
+    private const string Figure = @"\d{1,6}";
+
     private static readonly Regex YouHit = new(
-        $@"^You hit {NpcObject} \((?<lo>\d+)-(?<hi>\d+)\)\.$", RegexOptions.Compiled);
+        $@"^You hit {NpcObject} \((?<lo>{Figure})-(?<hi>{Figure})\)\.$", RegexOptions.Compiled);
 
     /// <summary>
     /// "You hit the banshee (6)." - the EXACT damage of a blow, instead of the bracket
@@ -182,10 +297,10 @@ public sealed class CombatTracker
     /// consumers that average the pair need no special case for it.</para>
     /// </summary>
     private static readonly Regex YouHitExact = new(
-        $@"^You hit {NpcObject} \((?<dmg>\d+)\)\.$", RegexOptions.Compiled);
+        $@"^You hit {NpcObject} \((?<dmg>{Figure})\)\.$", RegexOptions.Compiled);
     private static readonly Regex YouMiss = new($@"^You miss {NpcObject}\.$", RegexOptions.Compiled);
     private static readonly Regex NpcHitsYou = new(
-        $@"^{NpcSubject} hits you \((?<cur>\d+)/(?<max>\d+)\)\.$", RegexOptions.Compiled);
+        $@"^{NpcSubject} hits you \((?<cur>{Figure})/(?<max>{Figure})\)\.$", RegexOptions.Compiled);
     /// <summary>
     /// "The rat18 hits you." - a landed blow with NO stamina parenthetical. This is the KILLING blow:
     /// there is no surviving stamina to report, so MUD2 omits the "(cur/max)" that
@@ -371,9 +486,10 @@ public sealed class CombatTracker
     /// <para>"The zombie9 has become invisible!" - the PLAYER made it invisible (`invis z9` ->
     /// "Your spell worked!" -> this line). Under C1 11.00, the caster's spell-result code, NOT
     /// 04.00.05: two occurrences in the corpus, both the player's casts, neither carrying the
-    /// Creature code. Nothing tags that line, so the wording alone is what detects it here. Before it
-    /// was accepted, the Creature simply became "someone" on the next line with nothing faded, and
-    /// its kill ("You have killed someone.") could only be attributed by luck.</para>
+    /// Creature code. The wording is what detects it here, read under the codes in
+    /// <see cref="FadeCoded"/>. Before it was accepted, the Creature simply became "someone" on the
+    /// next line with nothing faded, and its kill ("You have killed someone.") could only be
+    /// attributed by luck.</para>
     /// </summary>
     private static readonly Regex NpcFadedFromView = new(
         $@"^{NamedSubject} (?:fades from view\.|has become invisible!)$", RegexOptions.Compiled);
@@ -382,8 +498,7 @@ public sealed class CombatTracker
     /// "The man has regained his visibleness!" - verbatim, and the end of the anonymity. Observed
     /// under C1 11.01 ("disabling spell ends"), which is shared with blind/deaf/dumb/cripple/glow
     /// and so cannot identify this on its own: here the prose is the discriminator and the code is
-    /// not read, which is the reverse of <see cref="NpcFadedFromView"/> and of every other pairing
-    /// in this file.
+    /// not read. It is also carried under 04 00 and 05 (a creature or mortal becoming visible).
     ///
     /// <para>Matched so that it reaches no later pattern, and acted on by nothing: a visibility line
     /// promotes no parked row, only a swing carrying the name does (docs/unseen-presentation.md).</para>
@@ -430,7 +545,7 @@ public sealed class CombatTracker
     /// 90-99 (published 90), viper 18-27 (published 20).</para>
     /// </summary>
     private static readonly Regex NpcStaminaRead = new(
-        @"^The (?<npc>.+?) has a stamina lying between (?<lo>\d+) and (?<hi>\d+)\.$", RegexOptions.Compiled);
+        $@"^The (?<npc>.+?) has a stamina lying between (?<lo>{Figure}) and (?<hi>{Figure})\.$", RegexOptions.Compiled);
 
 
     private static readonly Regex GuardConfusion = new(
@@ -594,18 +709,18 @@ public sealed class CombatTracker
         }
 
         var text = line.PlainText;
-        if (string.IsNullOrEmpty(text))
+        if (string.IsNullOrEmpty(text) || line.IsPlayerAuthored)
             return;
 
         Match m;
-        if ((m = PlayerAttackStart.Match(text)).Success)
+        if ((m = PlayerAttackStart.Match(text)).Success && Coded(line, Code.FightStarts))
         {
             var who = ActorOf(m);
             StartFight(who, timestampUtc);
             Emit(timestampUtc, CombatEventKind.FightStart, CombatActor.Player, NameOf(who), m.Groups["weapon"].Value, null, null, text);
             PublishUnseen(timestampUtc);
         }
-        else if ((m = PlayerAttackStartUnarmed.Match(text)).Success)
+        else if ((m = PlayerAttackStartUnarmed.Match(text)).Success && Coded(line, Code.FightStarts))
         {
             // Bare-handed opening. Weapon is deliberately null: the fight really did start unarmed,
             // and a "use <weapon>" issued a moment later arrives as its own WeaponEquip event.
@@ -619,13 +734,13 @@ public sealed class CombatTracker
             Emit(timestampUtc, CombatEventKind.FightStart, CombatActor.Player, NameOf(who), null, null, null, text);
             PublishUnseen(timestampUtc);
         }
-        else if ((m = NpcAggroStart.Match(text)).Success)
+        else if ((m = NpcAggroStart.Match(text)).Success && Coded(line, Code.FightStarts))
         {
             StartFight(UnseenActor.Named(m.Groups["npc"].Value), timestampUtc);
             Emit(timestampUtc, CombatEventKind.FightStart, CombatActor.Npc, m.Groups["npc"].Value, null, null, null, text);
             PublishUnseen(timestampUtc);
         }
-        else if ((m = NpcAboutToAttack.Match(text)).Success)
+        else if ((m = NpcAboutToAttack.Match(text)).Success && Coded(line, Code.FightStarts))
         {
             // Named: the Creature it names. Anonymous: a NEW participant carrying the word. An
             // engaged Creature does not announce that it is about to attack; this line is how an
@@ -636,7 +751,7 @@ public sealed class CombatTracker
             Emit(timestampUtc, CombatEventKind.FightStart, CombatActor.Npc, NameOf(who), null, null, null, text);
             PublishUnseen(timestampUtc);
         }
-        else if ((m = YouHit.Match(text)).Success)
+        else if ((m = YouHit.Match(text)).Success && Coded(line, Code.YouHit))
         {
             // A pack fight can have NPCs that never spoke an explicit aggro line (e.g. only a
             // "bares its razor-sharp incisors at you" join message we don't classify as a start)
@@ -645,8 +760,9 @@ public sealed class CombatTracker
             // must (re)join _active here - otherwise killing the one NPC that DID get an explicit
             // Begin() empties _active and spuriously closes/reopens the encounter mid-pack-fight.
             //
-            // Every number parsed here is ASCII digits off the wire. MUD2 has no notion of a
-            // locale, so the reader's culture must never reach these - invariant throughout.
+            // Every number parsed here is at most six ASCII digits (Figure), so the parse cannot
+            // overflow. MUD2 has no notion of a locale, so the reader's culture must never reach
+            // these - invariant throughout.
             var lo = int.Parse(m.Groups["lo"].Value, CultureInfo.InvariantCulture);
             var hi = int.Parse(m.Groups["hi"].Value, CultureInfo.InvariantCulture);
             var who = ActorOf(m);
@@ -654,7 +770,7 @@ public sealed class CombatTracker
             Emit(timestampUtc, CombatEventKind.Hit, CombatActor.Player, NameOf(who), null, lo, hi, text);
             PublishUnseen(timestampUtc);
         }
-        else if ((m = YouHitExact.Match(text)).Success)
+        else if ((m = YouHitExact.Match(text)).Success && Coded(line, Code.YouHit))
         {
             // One exact figure instead of a bracket - cause unknown, see YouHitExact. Reported as a
             // zero-width range so
@@ -668,14 +784,14 @@ public sealed class CombatTracker
                 exact, exact, text);
             PublishUnseen(timestampUtc);
         }
-        else if ((m = YouMiss.Match(text)).Success)
+        else if ((m = YouMiss.Match(text)).Success && Coded(line, Code.YouMissed))
         {
             var who = ActorOf(m);
             Swing(who, timestampUtc);
             Emit(timestampUtc, CombatEventKind.Miss, CombatActor.Player, NameOf(who), null, null, null, text);
             PublishUnseen(timestampUtc);
         }
-        else if ((m = NpcHitsYou.Match(text)).Success)
+        else if ((m = NpcHitsYou.Match(text)).Success && Coded(line, Code.TheyHit))
         {
             var who = ActorOf(m);
             Swing(who, timestampUtc);
@@ -684,7 +800,7 @@ public sealed class CombatTracker
                 int.Parse(m.Groups["max"].Value, CultureInfo.InvariantCulture), text);
             PublishUnseen(timestampUtc);
         }
-        else if ((m = NpcHitsYouBare.Match(text)).Success)
+        else if ((m = NpcHitsYouBare.Match(text)).Success && Coded(line, Code.TheyHit))
         {
             // The fatal blow, which carries no "(cur/max)" because no stamina survives it. Null
             // ranges: the consumers treat a missing stamina reading as "no reading", which is the
@@ -696,19 +812,19 @@ public sealed class CombatTracker
                 null, null, text);
             PublishUnseen(timestampUtc);
         }
-        else if ((m = NpcMissesYou.Match(text)).Success)
+        else if ((m = NpcMissesYou.Match(text)).Success && Coded(line, Code.TheyMissed))
         {
             var who = ActorOf(m);
             Swing(who, timestampUtc);
             Emit(timestampUtc, CombatEventKind.MissByNpc, CombatActor.Npc, NameOf(who), null, null, null, text);
             PublishUnseen(timestampUtc);
         }
-        else if ((m = WithdrawOffer.Match(text)).Success)
+        else if ((m = WithdrawOffer.Match(text)).Success && Coded(line, Code.OfferToWithdraw))
         {
             // An offer only - does not end the fight until the NPC's own line accepts it.
             Emit(timestampUtc, CombatEventKind.WithdrawOffer, CombatActor.Player, NameOf(ActorOf(m)), null, null, null, text);
         }
-        else if ((m = NpcWithdrawOffer.Match(text)).Success)
+        else if ((m = NpcWithdrawOffer.Match(text)).Success && Coded(line, Code.OfferToWithdraw))
         {
             // The mirror image, and equally not an end: the creature is asking, and the fight runs on
             // until the player answers (3 of the 5 captured offers are followed by the player killing
@@ -719,7 +835,7 @@ public sealed class CombatTracker
             // Actor is the NPC: it is the creature making the offer.
             Emit(timestampUtc, CombatEventKind.NpcWithdrawOffer, CombatActor.Npc, NameOf(ActorOf(m)), null, null, null, text);
         }
-        else if ((m = YouKilled.Match(text)).Success)
+        else if ((m = YouKilled.Match(text)).Success && Coded(line, Code.YouKilled))
         {
             // Written from the player's side, so always an ending of the player's own fight, named or
             // not. Emitted BEFORE the encounter can close: closing flips InCombat to false (e.g. a
@@ -728,7 +844,7 @@ public sealed class CombatTracker
             Ending(ActorOf(m), UnseenOutcome.Killed, ownFight: true,
                 timestampUtc, CombatEventKind.Kill, CombatActor.Player, text);
         }
-        else if ((m = NpcDroppedDead.Match(text)).Success)
+        else if ((m = NpcDroppedDead.Match(text)).Success && line.HasNoCode)
         {
             // The eighth end - you lost the creature (FightOutcome.NoMore). It died without the
             // player landing the last blow, so no "You have killed the X." arrives to close it. Actor is the NPC, not the player -
@@ -740,7 +856,7 @@ public sealed class CombatTracker
                 Ending(UnseenActor.Named(deadNpc), UnseenOutcome.Died, ownFight: true,
                     timestampUtc, CombatEventKind.NpcDied, CombatActor.Npc, text);
         }
-        else if ((m = NpcPassedOn.Match(text)).Success)
+        else if ((m = NpcPassedOn.Match(text)).Success && line.HasNoCode)
         {
             // Backstop, not a terminator: after any matched end this creature is already gone from
             // _active and this line is the trailing prose it has always been. Still here means we
@@ -751,7 +867,7 @@ public sealed class CombatTracker
                 Ending(UnseenActor.Named(goneNpc), UnseenOutcome.Died, ownFight: true,
                     timestampUtc, CombatEventKind.NpcDied, CombatActor.Npc, text);
         }
-        else if ((m = NpcKilledYou.Match(text)).Success)
+        else if ((m = NpcKilledYou.Match(text)).Success && Coded(line, Code.TheyKilledYou))
         {
             PlayerKilled(ActorOf(m), timestampUtc, text);
             // Player death ends the WHOLE encounter unconditionally - a dead player cannot keep
@@ -763,7 +879,7 @@ public sealed class CombatTracker
             // correctly-attributed KilledByNpc close.
             EndAll(timestampUtc);
         }
-        else if ((m = NpcKilledYouNarrative.Match(text)).Success)
+        else if ((m = NpcKilledYouNarrative.Match(text)).Success && Marked(line, Code.TheyKilledYou))
         {
             // Non-fightbrief phrasing carries no per-line C1 hit/miss detail at all, so this may
             // be the ONLY combat line we can classify in an entire narrative-mode fight - treat
@@ -774,7 +890,8 @@ public sealed class CombatTracker
             PlayerKilled(ActorOf(m), timestampUtc, text);
             EndAll(timestampUtc);
         }
-        else if ((m = MutualWithdraw.Match(text)).Success || (m = PlayerMutualWithdraw.Match(text)).Success)
+        else if (((m = MutualWithdraw.Match(text)).Success && Marked(line, Code.FightEndsWithdraw))
+                 || ((m = PlayerMutualWithdraw.Match(text)).Success && Coded(line, Code.FightEndsWithdraw)))
         {
             // Per-creature: a withdraw zeroes only the fight it names. It reads
             // like a player-side terminator - the player agreed to it - but it is an agreement with
@@ -789,7 +906,7 @@ public sealed class CombatTracker
             Ending(ActorOf(m), UnseenOutcome.Withdrew, ownFight: true,
                 timestampUtc, CombatEventKind.Withdrawn, CombatActor.Npc, text);
         }
-        else if ((m = NpcFleeFailed.Match(text)).Success)
+        else if ((m = NpcFleeFailed.Match(text)).Success && CodedFlee(line, true))
         {
             // Matched BEFORE NpcFled, because "has fled by trying to go" also contains "has fled by"
             // and the two must never be confused - see NpcFleeFailed's own remarks.
@@ -809,11 +926,11 @@ public sealed class CombatTracker
             // is still swinging.
             CreatureFlight(line, m, UnseenOutcome.FleeFailed, CombatEventKind.NpcFleeFailed, timestampUtc, text);
         }
-        else if ((m = NpcFled.Match(text)).Success)
+        else if ((m = NpcFled.Match(text)).Success && CodedFlee(line, true))
         {
             CreatureFlight(line, m, UnseenOutcome.Fled, CombatEventKind.NpcFled, timestampUtc, text);
         }
-        else if (YouFleeFailed.IsMatch(text))
+        else if (YouFleeFailed.IsMatch(text) && CodedFlee(line, false))
         {
             // Matched BEFORE YouFled for the same reason NpcFleeFailed precedes NpcFled: keep the
             // failed form's own reading of the sentence, never the successful one's. (The two patterns
@@ -827,14 +944,14 @@ public sealed class CombatTracker
             Emit(timestampUtc, CombatEventKind.YouFleeFailed, CombatActor.Player, null, null, null, null, text);
             EndAll(timestampUtc);
         }
-        else if (YouFled.IsMatch(text))
+        else if (YouFled.IsMatch(text) && CodedFlee(line, false))
         {
             // One flee command can end several simultaneous fights at once (confirmed offline:
             // a single flee line closed two concurrent rat fights) - close every active NPC.
             Emit(timestampUtc, CombatEventKind.YouFled, CombatActor.Player, null, null, null, null, text);
             EndAll(timestampUtc);
         }
-        else if ((m = FightEndOther.Match(text)).Success)
+        else if ((m = FightEndOther.Match(text)).Success && Coded(line, Code.FightEndsOther))
         {
             // Always a trailing acknowledgment of an end already stated on an earlier line of the
             // SAME frame - so the fight it refers to is normally closed before this line is reached,
@@ -883,38 +1000,38 @@ public sealed class CombatTracker
             else
                 Emit(timestampUtc, CombatEventKind.FightEndOther, CombatActor.Player, null, null, null, null, text);
         }
-        else if ((m = WeaponSwitch.Match(text)).Success)
+        else if ((m = WeaponSwitch.Match(text)).Success && line.HasNoCode)
         {
             Emit(timestampUtc, CombatEventKind.DroppedGuard, CombatActor.Player, null, m.Groups["from"].Value, null, null, text);
         }
-        else if (GuardConfusion.IsMatch(text))
+        else if (GuardConfusion.IsMatch(text) && line.HasNoCode)
         {
             Emit(timestampUtc, CombatEventKind.DroppedGuard, CombatActor.Player, null, null, null, null, text);
         }
-        else if ((m = WeaponBroke.Match(text)).Success)
+        else if ((m = WeaponBroke.Match(text)).Success && line.HasNoCode)
         {
             Emit(timestampUtc, CombatEventKind.WeaponBroke, CombatActor.Player, null, m.Groups["weapon"].Value, null, null, text);
         }
-        else if ((m = WeaponUnusable.Match(text)).Success)
+        else if ((m = WeaponUnusable.Match(text)).Success && line.HasNoCode)
         {
             // Matched BEFORE WeaponEquip below purely for readability; the two patterns cannot
             // collide ("cannot use ... to fight now!" vs "are now using ... to fight!").
             Emit(timestampUtc, CombatEventKind.WeaponUnusable, CombatActor.Player, null, m.Groups["weapon"].Value, null, null, text);
         }
-        else if ((m = WeaponAlreadyInUse.Match(text)).Success)
+        else if ((m = WeaponAlreadyInUse.Match(text)).Success && line.HasNoCode)
         {
             // Reported as WeaponEquip: the line states which weapon is in use, which is precisely what
             // that kind means. No Begin(), for WeaponEquip's own reason below - the line names no
             // creature, so there is nothing to open an encounter against.
             Emit(timestampUtc, CombatEventKind.WeaponEquip, CombatActor.Player, null, m.Groups["weapon"].Value, null, null, text);
         }
-        else if (LifeConcluding.IsMatch(text))
+        else if (LifeConcluding.IsMatch(text) && Coded(line, Code.TheyKilledYou))
         {
             // Informational only - no Begin/End. The death line it precedes is in the same frame and
             // does all the actual work; see CombatEventKind.LifeConcluding.
             Emit(timestampUtc, CombatEventKind.LifeConcluding, CombatActor.Player, null, null, null, null, text);
         }
-        else if ((m = WeaponEquip.Match(text)).Success)
+        else if ((m = WeaponEquip.Match(text)).Success && line.HasNoCode)
         {
             // No Begin() here, deliberately: this line names no NPC, so there is nothing to open an
             // encounter AGAINST. It arrives between "You attack the thief." and the first blow. With
@@ -923,7 +1040,7 @@ public sealed class CombatTracker
             // Begin(), because that line does name its NPC.)
             Emit(timestampUtc, CombatEventKind.WeaponEquip, CombatActor.Player, null, m.Groups["weapon"].Value, null, null, text);
         }
-        else if ((m = NpcWeaponEquip.Match(text)).Success)
+        else if ((m = NpcWeaponEquip.Match(text)).Success && line.HasNoCode)
         {
             // Confirmed live: "The zombie has started to use the fork to fight!" mid-fight,
             // following ordinary miss/miss lines that named it, so it's already an active
@@ -947,7 +1064,7 @@ public sealed class CombatTracker
                 Emit(timestampUtc, CombatEventKind.NpcWeaponEquip, CombatActor.Npc, NameOf(who),
                     m.Groups["weapon"].Success ? m.Groups["weapon"].Value : null, null, null, text);
         }
-        else if ((m = NpcStaminaRead.Match(text)).Success)
+        else if ((m = NpcStaminaRead.Match(text)).Success && Coded(line, Code.Diagnose))
         {
             // A measurement, not a combat state change: no Begin(), and it is reported whether or not
             // the creature is engaged, since diagnosing something BEFORE picking a fight with it is
@@ -957,7 +1074,7 @@ public sealed class CombatTracker
                 int.Parse(m.Groups["lo"].Value, System.Globalization.CultureInfo.InvariantCulture),
                 int.Parse(m.Groups["hi"].Value, System.Globalization.CultureInfo.InvariantCulture), text);
         }
-        else if (line.Kind == LineKind.CreatureInvisible || NpcFadedFromView.IsMatch(text))
+        else if (line.Kind == LineKind.CreatureInvisible || (NpcFadedFromView.IsMatch(text) && FadeCoded(line)))
         {
             // The creature turned invisible. Not a state change to the fight - it runs on exactly as
             // it was - but from here MUD2 stops naming this one and writes "someone" instead, so its
@@ -989,14 +1106,14 @@ public sealed class CombatTracker
             // "The man has regained his visibleness!" - silent, and it promotes nothing: only a swing
             // line carrying the name brings a parked row back.
         }
-        else if (WokenUp.IsMatch(text))
+        else if (WokenUp.IsMatch(text) && line.HasNoCode)
         {
             if (_book is { Closed: false } book)
                 book.WokenUp();
             else
                 _wokenThisFrame = true;
         }
-        else if (InventoryChangeLines.TryParse(text, out var moveKind, out var movedItem, out var movedInto))
+        else if (line.HasNoCode && InventoryChangeLines.TryParse(text, out var moveKind, out var movedItem, out var movedInto))
         {
             // The four loadout lines, from the one place that owns their wordings (see
             // InventoryChangeLines - MudSession fires the in-combat FES,FEI probe off the same
@@ -1011,7 +1128,7 @@ public sealed class CombatTracker
                 timestampUtc, KindOf(moveKind), CombatActor.Player, null, movedItem, null, null, text,
                 Container: movedInto));
         }
-        else if (NpcHealthRungs.TryParse(text, out var hurtNpc, out var rung, out var phrase))
+        else if (Coded(line, Code.Information) && NpcHealthRungs.TryParse(text, out var hurtNpc, out var rung, out var phrase))
         {
             // Matched last, and deliberately: "The X looks ..." is the most permissive shape in this
             // whole chain, so every pattern that could share it gets first refusal.

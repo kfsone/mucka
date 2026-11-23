@@ -49,7 +49,6 @@ public static class AccountBackfill
         try
         {
             using var connection = MuckaDb.Open(databasePath);
-            Execute(connection, "PRAGMA busy_timeout=5000;");
 
             var pending = Pending(connection, liveRunId);
             if (pending.Count == 0)
@@ -137,12 +136,5 @@ public static class AccountBackfill
         foreach (var (run, account) in banner)
             found[run] = account;
         return found;
-    }
-
-    private static void Execute(SqliteConnection connection, string sql)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
     }
 }

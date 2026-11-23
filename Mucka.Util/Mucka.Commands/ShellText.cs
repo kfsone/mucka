@@ -304,10 +304,13 @@ public static class ShellText
         foreach (Match m in ExaminePersonaRegex.Matches(normalized))
         {
             // Shell text off the wire. The thousands separator is stripped by hand because the
-            // server's is a comma whatever the reader's locale calls one.
-            var score = int.Parse(m.Groups["score"].Value.Replace(",", string.Empty),
-                CultureInfo.InvariantCulture);
-            var played = int.Parse(m.Groups["played"].Value, CultureInfo.InvariantCulture);
+            // server's is a comma whatever the reader's locale calls one. A figure that does not fit
+            // an int is no persona line: the entry is left out rather than thrown on.
+            if (!int.TryParse(m.Groups["score"].Value.Replace(",", string.Empty), NumberStyles.None,
+                    CultureInfo.InvariantCulture, out var score)
+                || !int.TryParse(m.Groups["played"].Value, NumberStyles.None, CultureInfo.InvariantCulture,
+                    out var played))
+                continue;
             result.Add(new ExaminePersona(m.Groups["name"].Value, m.Groups["sex"].Value.ToLowerInvariant(), score, played));
         }
         return result;

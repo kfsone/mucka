@@ -1,3 +1,4 @@
+using MudSharp.Tests.Fixtures;
 using Mucka.Combat;
 using Mucka.Store;
 using MudSharp.Combat;
@@ -16,10 +17,10 @@ public sealed class UnseenGroupPipelineTests : IDisposable
 {
     private static readonly DateTime T0 = new(2026, 10, 15, 22, 50, 56, DateTimeKind.Utc);
 
-    private static StyledLine Line(string text) => new([new StyledSpan(text, TextStyle.Default)]);
+    private static StyledLine Line(string text) => CombatWire.Line(text);
 
     private static StyledLine Start(string text) =>
-        new([new StyledSpan(text, TextStyle.Default)], kind: LineKind.FightStart);
+        CombatWire.Line(text, LineKind.FightStart);
 
     private sealed class Wired
     {
@@ -48,7 +49,7 @@ public sealed class UnseenGroupPipelineTests : IDisposable
         public Wired Scored(int points) { Awards.NoteScoreRise(points); Awards.NoteFrameClosed(); return this; }
         public Wired Coded(string text, LineKind kind)
         {
-            Tracker.Observe(new StyledLine([new StyledSpan(text, TextStyle.Default)], kind: kind), T0.AddSeconds(++_second));
+            Tracker.Observe(CombatWire.Line(text, kind), T0.AddSeconds(++_second));
             return this;
         }
         public Wired Stamina(int current) { Aggregator.ObserveStamina(current); return this; }
@@ -505,6 +506,23 @@ public sealed class UnseenGroupPipelineTests : IDisposable
         Assert.DoesNotContain(w.Seen, e => e.Kind == CombatEventKind.UnseenRowEnded && e.Outcome != FightOutcome.FateUnseen);
     }
 
+    /// <summary>The wake-up sentence holds no code on the wire; the same words under a code of any
+    /// family, or typed, are not the game's wake-up and stop nothing from counting.</summary>
+    [Theory]
+    [InlineData(6, 6)]
+    [InlineData(2, 1)]
+    [InlineData(5, 0)]
+    public void AWakeUpSentenceUnderACode_DoesNotStopCounting(int family, int sub)
+    {
+        var w = new Wired();
+        w.Tracker.Observe(CombatWire.Under("You have just been woken up!", new C1Code(family, sub)), w.Now);
+        w.Starts("The man is moving towards you ferociously.")
+            .Say("You have killed someone.");
+
+        Assert.Contains(w.Seen, e => e.Kind == CombatEventKind.UnseenRowEnded && e.NpcName == "man"
+            && e.Outcome != FightOutcome.FateUnseen);
+    }
+
     [Fact]
     public void WithoutAWakeUpLine_TheSameScriptCountsTheManKilled()
     {
@@ -727,9 +745,9 @@ public sealed class UnseenGroupPipelineTests : IDisposable
         tracker.EventOccurred += recorder.OnCombatEvent;
         var at = 0;
         foreach (var rat in new[] { "rat0", "rat10", "rat11" })
-            tracker.Observe(new StyledLine([new StyledSpan($"The {rat} is moving towards you ferociously.", TextStyle.Default)],
+            tracker.Observe(CombatWire.Line($"The {rat} is moving towards you ferociously.",
                 kind: LineKind.FightStart), T0.AddSeconds(++at));
-        tracker.Observe(new StyledLine([new StyledSpan("The rat11 has killed you.", TextStyle.Default)]), T0.AddSeconds(++at));
+        tracker.Observe(CombatWire.Line("The rat11 has killed you."), T0.AddSeconds(++at));
 
         var rows = store.Snapshot();
         Assert.Equal(nameof(FightOutcome.Died), rows.Single(r => r.NpcName == "rat11").Outcome);
@@ -832,7 +850,7 @@ public sealed class UnseenGroupPipelineTests : IDisposable
 
         var at = 0;
         void Say(string text, LineKind kind = LineKind.Normal)
-            => tracker.Observe(new StyledLine([new StyledSpan(text, TextStyle.Default)], kind: kind), T0.AddSeconds(++at));
+            => tracker.Observe(CombatWire.Line(text, kind), T0.AddSeconds(++at));
         Say("The rat0 is moving towards you ferociously.", LineKind.FightStart);
         tracker.NoteCannotSee(true, T0.AddSeconds(++at), "test");
         Say("Someone is about to attack you.", LineKind.FightStart);
@@ -867,7 +885,7 @@ public sealed class UnseenGroupPipelineTests : IDisposable
 
         var at = 0;
         void Say(string text, LineKind kind = LineKind.Normal)
-            => tracker.Observe(new StyledLine([new StyledSpan(text, TextStyle.Default)], kind: kind), T0.AddSeconds(++at));
+            => tracker.Observe(CombatWire.Line(text, kind), T0.AddSeconds(++at));
         tracker.NoteCannotSee(true, T0, "test");
         Say("Something is about to attack you.", LineKind.FightStart);
         Say("You hit something (10-14).");

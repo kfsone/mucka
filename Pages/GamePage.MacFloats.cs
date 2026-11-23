@@ -11,9 +11,6 @@ namespace Mucka.Pages;
 // Composition ones.
 public partial class GamePage
 {
-    private const double MacFloatWidthDp = 92.0;
-    private static readonly TimeSpan MacFloatDuration = RailFloatBudget.Lifetime;
-
     private readonly Label[] _macFloatLabels = new Label[RailFloatBudget.MaxInFlight];
     private readonly UILabel?[] _macFloatText = new UILabel?[RailFloatBudget.MaxInFlight];
     private readonly MacRailFloat?[] _macFloats = new MacRailFloat?[RailFloatBudget.MaxInFlight];
@@ -75,7 +72,7 @@ public partial class GamePage
                 Text = string.Empty,
                 FontSize = 12,
                 FontAttributes = FontAttributes.Bold,
-                WidthRequest = MacFloatWidthDp,
+                WidthRequest = RailFloatBudget.BoxWidthDp,
                 HeightRequest = RailFloatPlacement.CombatFloatHeightDp,
                 HorizontalOptions = LayoutOptions.Start,
                 VerticalOptions = LayoutOptions.Start,
@@ -204,7 +201,7 @@ public partial class GamePage
             text.Font = font;
 
         var (x, y) = RailFloatPlacement.For(grant.Cluster, origin);
-        layer.Play(x, y, MacFloatDuration, () =>
+        layer.Play(x, y, RailFloatBudget.Lifetime, () =>
         {
             _macFloatBudget.Retire(grant.PoolSlot, grant.Token);
             text.Text = string.Empty;

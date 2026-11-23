@@ -26,9 +26,15 @@ namespace Mucka.Store;
 ///
 /// <para><b>A dead writer stops accepting.</b> If the task falls over - the disk fills, the file is
 /// deleted underneath it - <see cref="IsFaulted"/> is set, whatever is queued is discarded and
-/// <see cref="Enqueue"/> becomes a no-op. Retrying is not done: if the database cannot be written at
-/// all, a retry turns one failure into one per row forever. Continuing to accept would be worse - a
-/// queue with no reader is a memory leak whose size is the rest of the session.</para>
+/// <see cref="Enqueue"/> becomes a no-op. Continuing to accept would be worse - a queue with no reader
+/// is a memory leak whose size is the rest of the session.</para>
+///
+/// <para><b>Only a locked database is retried.</b> A batch that fails with SQLITE_BUSY or
+/// SQLITE_LOCKED (another process holds the write lock past <see cref="MuckaDb.BusyTimeoutMs"/>) is
+/// rolled back and written again, whole and in order, after a backoff
+/// (<see cref="StoreWriterPolicy"/>); it stays in the writer's hands, and rows queued meanwhile follow
+/// it. Any other failure, and a lock still held after the last attempt, faults the store. Retrying
+/// anything else would turn one failure into one per row forever.</para>
 /// </summary>
 public sealed class MuckaStore : IDisposable
 {
@@ -57,6 +63,11 @@ public sealed class MuckaStore : IDisposable
     // Held by the writer for each batch, so the writer's connection is never used by two threads.
     private readonly object _batchGate = new();
 
+    private readonly StoreWriterPolicy _policy;
+
+    // Rows taken off the queue and not yet committed: what a retry writes again. Writer thread only.
+    private readonly List<IStoreRow> _batch = [];
+
     private volatile bool _disposed;
     private volatile bool _faulted;
 
@@ -78,18 +89,27 @@ public sealed class MuckaStore : IDisposable
     /// nothing to do for it. A crash leaves the few rows of the unit open as the reads they arrived in,
     /// and they stay that way. Every run is written with its <c>wire_unwrapped</c> row: the client sends
     /// no width (<c>ClientModeEntry</c>), so the server wraps nothing in it.</param>
+    /// <param name="writerPolicy">How the writer waits on a locked database; null is
+    /// <see cref="StoreWriterPolicy.Default"/>.</param>
     public MuckaStore(string path, string host, string? clientVersion = null,
-        Action<string, Exception>? onError = null, string? accountId = null, bool wireHealedAtStart = false)
+        Action<string, Exception>? onError = null, string? accountId = null, bool wireHealedAtStart = false,
+        StoreWriterPolicy? writerPolicy = null)
     {
         _path = path;
         _onError = onError;
         _host = host;
         _accountId = AccountBackfill.Normalize(accountId);
+        _policy = writerPolicy ?? StoreWriterPolicy.Default;
 
         SqliteConnection? connection = null;
         try
         {
             connection = MuckaDb.Open(path);
+            MuckaDb.SetBusyTimeout(connection, _policy.BusyTimeoutMs);
+            // SQLite gives up on a lock after busy_timeout; Microsoft.Data.Sqlite then retries the
+            // statement until the command timeout, whose default is 30 s. The writer's batch is
+            // retried here instead, so the command timeout is brought down to the same figure.
+            connection.DefaultTimeout = Math.Max(1, (int)Math.Ceiling(_policy.BusyTimeoutMs / 1000.0));
             SessionId = InsertSession(connection, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 host, clientVersion, _accountId, wireHealedAtStart);
         }
@@ -136,7 +156,7 @@ public sealed class MuckaStore : IDisposable
         {
             using var connection = new SqliteConnection(MuckaDb.ConnectionString(_path));
             connection.Open();
-            Execute(connection, "PRAGMA busy_timeout=5000;");
+            MuckaDb.SetBusyTimeout(connection);
             using var command = connection.CreateCommand();
             command.CommandText =
                 "INSERT INTO persona_sessions (mucka_run_id, started_ms, host) VALUES ($run, $started, $host); " +
@@ -171,7 +191,7 @@ public sealed class MuckaStore : IDisposable
         {
             using var connection = new SqliteConnection(MuckaDb.ConnectionString(_path));
             connection.Open();
-            Execute(connection, "PRAGMA busy_timeout=5000;");
+            MuckaDb.SetBusyTimeout(connection);
             using var command = connection.CreateCommand();
             command.CommandText =
                 "INSERT INTO score_sheets (persona_session_id, ts, total, raw_text) VALUES ($id, $ts, $total, $raw);";
@@ -220,7 +240,7 @@ public sealed class MuckaStore : IDisposable
         {
             using var connection = new SqliteConnection(MuckaDb.ConnectionString(_path));
             connection.Open();
-            Execute(connection, "PRAGMA busy_timeout=5000;");
+            MuckaDb.SetBusyTimeout(connection);
 
             var abandoned = new List<(long Id, long StartedMs)>();
             using (var find = connection.CreateCommand())
@@ -282,7 +302,7 @@ public sealed class MuckaStore : IDisposable
         {
             using var connection = new SqliteConnection(MuckaDb.ConnectionString(_path));
             connection.Open();
-            Execute(connection, "PRAGMA busy_timeout=5000;");
+            MuckaDb.SetBusyTimeout(connection);
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             command.Parameters.AddWithValue("$id", id);
@@ -295,13 +315,6 @@ public sealed class MuckaStore : IDisposable
         {
             _onError?.Invoke($"{what} (the session row stays as it is)", ex);
         }
-    }
-
-    private static void Execute(SqliteConnection connection, string sql)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
     }
 
     /// <summary>Hands one row to the writer. Cheap, thread-safe, never blocks, never throws.</summary>
@@ -371,9 +384,10 @@ public sealed class MuckaStore : IDisposable
         catch (Exception ex)
         {
             _faulted = true;
-            var discarded = DiscardQueued(reader);
             // The batch that threw rolled back whole - one transaction, so the rows before the bad
             // one in it are gone too, not just the ones behind it in the queue.
+            var discarded = _batch.Count + DiscardQueued(reader);
+            _batch.Clear();
             _onError?.Invoke(
                 $"MuckaStore.Drain (recording stopped for this session; {discarded} queued rows dropped)",
                 ex);
@@ -386,22 +400,59 @@ public sealed class MuckaStore : IDisposable
     }
 
     /// <summary>
-    /// Writes everything already queued in one transaction.
+    /// Writes everything already queued in one transaction, and again after a backoff while the
+    /// database is locked, up to <see cref="StoreWriterPolicy.MaxAttempts"/> attempts.
     ///
     /// <para><b>A row that throws takes the store down with it</b>, through <see cref="Drain"/>'s
     /// handler: one failure policy, not two. The writers this replaced caught per row and carried on,
     /// which reads as resilience and is not - with one arbiter the only two things that make a row
     /// throw are a dead database and a schema bug, and swallowing either produces an error per row
     /// forever with nothing that ever says the recording has stopped being trustworthy. Faulting
-    /// reports once, to the terminal, at the moment it happens.</para>
+    /// reports once, to the terminal, at the moment it happens. A locked database is neither: the
+    /// batch is kept and retried (<see cref="IsLocked"/>).</para>
     /// </summary>
     private void WriteBatch(ChannelReader<IStoreRow> reader)
+    {
+        while (reader.TryRead(out var row))
+            _batch.Add(row);
+        if (_batch.Count == 0)
+            return;
+
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                CommitBatch();
+                _batch.Clear();
+                return;
+            }
+            catch (Exception ex) when (attempt < _policy.MaxAttempts && IsLocked(ex))
+            {
+                Thread.Sleep(_policy.RetryBackoff * (1 << (attempt - 1)));
+            }
+        }
+    }
+
+    /// <summary>Whether <paramref name="ex"/> is, or wraps, SQLITE_BUSY or SQLITE_LOCKED: another
+    /// connection holds the lock the write needs.</summary>
+    private static bool IsLocked(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+            if (e is SqliteException { SqliteErrorCode: SqliteBusy or SqliteLocked })
+                return true;
+        return false;
+    }
+
+    private const int SqliteBusy = 5;
+    private const int SqliteLocked = 6;
+
+    /// <summary>One attempt: <see cref="_batch"/> in one transaction, rolled back whole if anything throws.</summary>
+    private void CommitBatch()
     {
         using var transaction = _connection!.BeginTransaction();
         _write!.Begin(transaction);
 
-        var written = 0;
-        while (reader.TryRead(out var row))
+        foreach (var row in _batch)
         {
             try
             {
@@ -416,11 +467,9 @@ public sealed class MuckaStore : IDisposable
                 throw new InvalidOperationException(
                     $"{row.GetType().Name} could not be written: {ex.Message}", ex);
             }
-            written++;
         }
 
-        if (written > 0)
-            transaction.Commit();
+        transaction.Commit();
     }
 
     /// <summary>Empties the queue after a fault so the rows already in it can be collected. Without

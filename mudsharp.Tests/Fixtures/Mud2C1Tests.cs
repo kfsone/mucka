@@ -5,7 +5,9 @@ namespace MudSharp.Tests.Fixtures;
 /// <summary>
 /// Golden byte-stream tests for the MUD2 proprietary C1 protocol (lead bytes 0x9B-0xFE).
 /// All sequences end with the C255 terminator (0xFF 0xFF).
-/// Byte sequences derived from Clio telnet.l C00-C99 rules.
+/// Byte sequences follow the code list in mud2_FE4.txt. The colour each code is drawn in is Clio's - the
+/// push(...) of its rule in telnet.l, named in the comment of the test that pins it - because Bartle's
+/// documents assign colours only to the absolute 99 codes.
 ///
 /// Define our own indexes for color mapping:
 ///   BLACK=0  RED=1  GREEN=2  YELLOW=3  BLUE=4  MAGENTA=5  CYAN=6  WHITE=7
@@ -18,8 +20,8 @@ public class Mud2C1Tests
     [Fact]
     public void GameModeEntrySignal_0x9D_0x9C_FiresGameModeEntered()
     {
-        // Clio telnet.l line 473-488: C02+C01+C255 (0x9D 0x9C 0xFF 0xFF)
-        // -> push(LT_GREEN,BLACK) + mode=GAME + txfes()
+        // Clio telnet.l, its rule for {C02}{C01}{C255} (0x9D 0x9C 0xFF 0xFF): game mode begins
+        // here, where Bartle's list says only "02 01 Room short descriptions". Clio: push(LT_GREEN,BLACK) + mode=GAME
         var h = new ParserHarness();
         h.Feed(0x9D, 0x9C, 0xFF, 0xFF);
         Assert.Equal(1, h.GameModeEnteredCount);
@@ -30,7 +32,7 @@ public class Mud2C1Tests
     [Fact]
     public void FesPacket_ParsesStamina()
     {
-        // Clio telnet.l line 728: C12+C08+C01+C255 (0xA7 0xA3 0x9C 0xFF 0xFF) -> FES data line follows
+        // C12+C08+C01+C255 (0xA7 0xA3 0x9C 0xFF 0xFF) -> FES data line follows
         // Data format: sta msta str mstr dex mdex mag mmag score blind deaf crippled dumb reset weather
         var h = new ParserHarness();
         h.Feed(0xA7, 0xA3, 0x9C, 0xFF, 0xFF);
@@ -416,7 +418,7 @@ public class Mud2C1Tests
     [Fact]
     public void DreamwordSequence_EmitsDreamwordChanged()
     {
-        // Clio telnet.l line 904-915: C15+C00+C00+C255 followed by [a-z]{1,14}
+        // C15+C00+C00+C255 followed by the word, whose shape [a-z]{1,14} is Clio's: telnet.l, its dreamword rule
         // 0xAA 0x9B 0x9B 0xFF 0xFF -> DreamwordData state; letters until non-[a-z]
         var h = new ParserHarness();
         h.Feed(0xAA, 0x9B, 0x9B, 0xFF, 0xFF);
@@ -428,7 +430,7 @@ public class Mud2C1Tests
     [Fact]
     public void DreamwordClear_EmitsNullDreamword()
     {
-        // Clio telnet.l line 916-925: C15+C00+C01+C255 -> dreamword cleared (memset to 0)
+        // C15+C00+C01+C255 -> dreamword cleared
         // 0xAA 0x9B 0x9C 0xFF 0xFF -> EmitDreamwordChanged(null)
         var h = new ParserHarness();
         h.Feed(0xAA, 0x9B, 0x9C, 0xFF, 0xFF);
@@ -441,7 +443,7 @@ public class Mud2C1Tests
     [Fact]
     public void C95_EmitsClientModeData()
     {
-        // Clio telnet.l line 975-1015: C95+C255 -> collect 5 newline-terminated lines
+        // C95+C255 -> collect 5 newline-terminated lines
         // (licence, min-level, max-level, account, privs)
         var h = new ParserHarness();
         h.Feed(0xFA, 0xFF, 0xFF); // C95 (0xFA) + C255
@@ -637,6 +639,39 @@ public class Mud2C1Tests
         Assert.Equal('R', s.Weather);
     }
 
+    /// <summary>A malformed field 8 is no score reading, so a merge keeps the last real score instead
+    /// of overwriting it with 0.</summary>
+    [Theory]
+    [InlineData("N/A")]
+    [InlineData("12x4")]
+    [InlineData("99999999999999999999")]
+    [InlineData("-")]
+    public void FesPacket_MalformedScoreField_IsNullNotZero(string badScore)
+    {
+        var h = new ParserHarness();
+        h.Feed(0xA7, 0xA3, 0x9C, 0xFF, 0xFF);
+        h.Feed($"93 94 100 100 100 100 0 94 {badScore} N N N N 2 R\n");
+        Assert.Single(h.Stats);
+        Assert.Null(h.Stats[0].Score);
+        Assert.Equal(93, h.Stats[0].Stamina);
+    }
+
+    [Fact]
+    public void FesPacket_MalformedScoreField_KeepsTheLastRealScoreInTheSession()
+    {
+        using var session = new MudSharp.Session.MudSession(new MudSharp.Session.MudSessionOptions
+        {
+            FesHeartbeatInterval = TimeSpan.Zero,
+        });
+        session.Feed([0xA7, 0xA3, 0x9C, 0xFF, 0xFF]);
+        session.Feed(System.Text.Encoding.Latin1.GetBytes("93 94 100 100 100 100 0 94 4724 N N N N 2 R\n"));
+        Assert.Equal(4724, session.CurrentStats.Score);
+
+        session.Feed([0xA7, 0xA3, 0x9C, 0xFF, 0xFF]);
+        session.Feed(System.Text.Encoding.Latin1.GetBytes("93 94 100 100 100 100 0 94 x9 N N N N 2 R\n"));
+        Assert.Equal(4724, session.CurrentStats.Score);
+    }
+
     [Fact]
     public void FesPacket_ParsesYnFlags_WhenSet()
     {
@@ -653,7 +688,7 @@ public class Mud2C1Tests
         Assert.Equal('S', s.Weather);
     }
 
-    // -- C08 stale-stats hints (debounced replacement for Clio's txfes) --------
+    // -- C08 stale-stats hints ---------------------------------------------------
     // The parser no longer probes directly; it emits ProbeHintReceived and the
     // session schedules the probe. No C1 code may produce OutgoingBytes any more.
 
@@ -682,7 +717,6 @@ public class Mud2C1Tests
     public void C08_C01_YouHitThem_DoesNotHint()
     {
         // 0xA3 0x9C 0xFF 0xFF = C08+C01, you hit them - YOUR stats are unchanged.
-        // (Clio txfes'd this, which spammed a probe on every swing of a fight.)
         var h = new ParserHarness();
         h.Feed(0xA3, 0x9C, 0xFF, 0xFF);
         Assert.Empty(h.ProbeHints);
@@ -692,7 +726,7 @@ public class Mud2C1Tests
     [Fact]
     public void C08_C02_DoesNotHint()
     {
-        // 0xA3 0x9D 0xFF 0xFF = C08+C02 (telnet.l:635) -> plain RED, no hint
+        // 0xA3 0x9D 0xFF 0xFF = C08+C02 -> plain RED, no hint
         var h = new ParserHarness();
         h.Feed(0xA3, 0x9D, 0xFF, 0xFF);
         Assert.Empty(h.ProbeHints);
@@ -701,7 +735,7 @@ public class Mud2C1Tests
     [Fact]
     public void C08_C03_HintsStamina()
     {
-        // 0xA3 0x9E 0xFF 0xFF = C08+C03, they hit you (telnet.l:628)
+        // 0xA3 0x9E 0xFF 0xFF = C08+C03, they hit you
         var h = new ParserHarness();
         h.Feed(0xA3, 0x9E, 0xFF, 0xFF);
         Assert.Equal([StaleStats.Stamina], h.ProbeHints);
@@ -710,7 +744,7 @@ public class Mud2C1Tests
     [Fact]
     public void C08_C04_DoesNotHint()
     {
-        // 0xA3 0x9F 0xFF 0xFF = C08+C04 (telnet.l:636) -> plain RED, no hint
+        // 0xA3 0x9F 0xFF 0xFF = C08+C04 -> plain RED, no hint
         var h = new ParserHarness();
         h.Feed(0xA3, 0x9F, 0xFF, 0xFF);
         Assert.Empty(h.ProbeHints);
@@ -738,7 +772,7 @@ public class Mud2C1Tests
     [Fact]
     public void C08_C08_HintsStamina()
     {
-        // 0xA3 0xA3 0xFF 0xFF = C08+C08, you killed them (telnet.l:641)
+        // 0xA3 0xA3 0xFF 0xFF = C08+C08, you killed them
         var h = new ParserHarness();
         h.Feed(0xA3, 0xA3, 0xFF, 0xFF);
         Assert.Equal([StaleStats.Stamina], h.ProbeHints);
@@ -917,7 +951,6 @@ public class Mud2C1Tests
     public void BareC255_PopsColorStack()
     {
         // Push WHITE/BLACK (C00), then LT_BLUE (C06), then bare FF FF restores WHITE/BLACK
-        // Clio telnet.l:1040: {C255} -> pop()
         var h = new ParserHarness();
         h.Feed(0x9B, 0xFF, 0xFF);           // C00: push WHITE/BLACK
         h.Feed(0xA1, 0xFF, 0xFF);           // C06: push LT_BLUE/BLACK
@@ -1095,7 +1128,7 @@ public class Mud2C1Tests
     [Fact]
     public void C99_FE_FE_ResetsToWhiteBlack()
     {
-        // Clio telnet.l:1030: {C99}{C99}{C255} -> push(WHITE,BLACK) (not LT_WHITE from clamped index 99)
+        // 99 99 is the default colour, which is what C00 initialises to - not LT_WHITE from the clamped index 99
         var h = new ParserHarness();
         h.Feed(0xFE, 0xFE, 0xFF, 0xFF);
         h.Feed("text\n");
@@ -1105,15 +1138,15 @@ public class Mud2C1Tests
         Assert.Equal(AnsiColor.Black, style.Background);
     }
 
-    // -- Stale-stats hints from the Clio txfes trigger set ---------------------
+    // -- Stale-stats hints --------------------------------------------------------
     // These codes previously sent an instant FES probe (txfes); they now emit
     // debounced ProbeHintReceived events instead, and never OutgoingBytes.
 
     [Fact]
     public void C06_Bare_DoesNotHint()
     {
-        // C06+C255 (0xA1 FF FF) -> LT_BLUE. Clio txfes'd all C06 variants (telnet.l:562-580) but
-        // the probe-noise policy classifies C06 announcements as needing no probe.
+        // C06+C255 (0xA1 FF FF) -> LT_BLUE. The
+        // probe-noise policy classifies C06 announcements as needing no probe.
         var h = new ParserHarness();
         h.Feed(0xA1, 0xFF, 0xFF);
         Assert.Empty(h.ProbeHints);
@@ -1132,7 +1165,7 @@ public class Mud2C1Tests
     [Fact]
     public void C06_C06_DoesNotHint()
     {
-        // C06+C06+C255 (0xA1 0xA1 FF FF) -> "Something magical" - sound only (Clio:581-584)
+        // C06+C06+C255 (0xA1 0xA1 FF FF) -> "Something magical" - sound only
         var h = new ParserHarness();
         h.Feed(0xA1, 0xA1, 0xFF, 0xFF);
         Assert.Empty(h.ProbeHints);
@@ -1141,7 +1174,7 @@ public class Mud2C1Tests
     [Fact]
     public void C07_Bare_HintsStamina()
     {
-        // C07+C255 (0xA2 FF FF) -> RED + stamina hint (Clio txfes, telnet.l:587-590)
+        // C07+C255 (0xA2 FF FF) -> RED + stamina hint
         var h = new ParserHarness();
         h.Feed(0xA2, 0xFF, 0xFF);
         Assert.Equal([StaleStats.Stamina], h.ProbeHints);
@@ -1151,7 +1184,7 @@ public class Mud2C1Tests
     [Fact]
     public void C07_WithPayload_HintsStamina()
     {
-        // C07+C00+C00+C255 -> RED + stamina hint (all C07 variants, Clio:592-609)
+        // C07+C00+C00+C255 -> RED + stamina hint (all C07 variants)
         var h = new ParserHarness();
         h.Feed(0xA2, 0x9B, 0x9B, 0xFF, 0xFF);
         Assert.Equal([StaleStats.Stamina], h.ProbeHints);
@@ -1160,7 +1193,7 @@ public class Mud2C1Tests
     [Fact]
     public void C11_WithTxfesVariant_HintsAllStats()
     {
-        // C11+C00 (0xA6 0x9B FF FF) -> LT_RED + hint (Clio txfes, telnet.l:687-713)
+        // C11+C00 (0xA6 0x9B FF FF) -> LT_RED + hint
         var h = new ParserHarness();
         h.Feed(0xA6, 0x9B, 0xFF, 0xFF);
         Assert.Equal([StaleStats.AllStats], h.ProbeHints);
@@ -1169,7 +1202,7 @@ public class Mud2C1Tests
     [Fact]
     public void C11_BareOrC06_DoesNotHint()
     {
-        // C11+C06 (0xA6 0xA1 FF FF) -> LT_RED only - FOD/WHERE/SUMMON (Clio:675-685)
+        // C11+C06 (0xA6 0xA1 FF FF) -> LT_RED only - FOD/WHERE/SUMMON
         var h = new ParserHarness();
         h.Feed(0xA6, 0xA1, 0xFF, 0xFF);
         Assert.Empty(h.ProbeHints);
@@ -1179,7 +1212,7 @@ public class Mud2C1Tests
     public void C11_Bare_HintsAllStats_LikeC11C00()
     {
         // C11+C255 (0xA6 FF FF) is 11 00 "Disabling spell starts" with its parameter missing, so it
-        // hints as 11 00 does - Clio's rule grouping bare C11 with FOD/WHERE/SUMMON is not followed.
+        // hints as 11 00 does.
         var h = new ParserHarness();
         h.Feed(0xA6, 0xFF, 0xFF);
         Assert.Equal([StaleStats.AllStats], h.ProbeHints);
@@ -1188,7 +1221,7 @@ public class Mud2C1Tests
     [Fact]
     public void C14_WithC00_HintsAllStats()
     {
-        // C14+C00 (0xA9 0x9B FF FF) -> GREEN/BLACK + hint (Clio txfes, telnet.l:832)
+        // C14+C00 (0xA9 0x9B FF FF) -> GREEN/BLACK + hint
         var h = new ParserHarness();
         h.Feed(0xA9, 0x9B, 0xFF, 0xFF);
         Assert.Equal([StaleStats.AllStats], h.ProbeHints);
@@ -1197,7 +1230,7 @@ public class Mud2C1Tests
     [Fact]
     public void C14_WithC04_DoesNotHint()
     {
-        // C14+C04+C00 (0xA9 0x9F 0x9B FF FF) -> sweather only (Clio telnet.l:875-885)
+        // C14+C04+C00 (0xA9 0x9F 0x9B FF FF) -> sweather only
         var h = new ParserHarness();
         h.Feed(0xA9, 0x9F, 0x9B, 0xFF, 0xFF);
         Assert.Empty(h.ProbeHints);
@@ -1206,7 +1239,7 @@ public class Mud2C1Tests
     [Fact]
     public void C14_WithC03C00_HintsAllStats()
     {
-        // C14+C03+C00 (0xA9 0x9E 0x9B FF FF) -> GREEN/BLACK + hint (Clio telnet.l:852)
+        // C14+C03+C00 (0xA9 0x9E 0x9B FF FF) -> GREEN/BLACK + hint
         var h = new ParserHarness();
         h.Feed(0xA9, 0x9E, 0x9B, 0xFF, 0xFF);
         Assert.Equal([StaleStats.AllStats], h.ProbeHints);
@@ -1216,7 +1249,7 @@ public class Mud2C1Tests
     public void C15_DreamwordClear_DoesNotHint()
     {
         // C15+C00+C01+C255 (0xAA 0x9B 0x9C FF FF) -> dreamword cleared. The C15 code itself carries
-        // the change, so no probe (probe-noise policy; Clio txfes'd it).
+        // the change, so no probe (probe-noise policy).
         var h = new ParserHarness();
         h.Feed(0xAA, 0x9B, 0x9C, 0xFF, 0xFF);
         Assert.Empty(h.ProbeHints);
@@ -1225,7 +1258,7 @@ public class Mud2C1Tests
     [Fact]
     public void C18_WithC00_HintsAllStats()
     {
-        // C18+C00+C255 (0xAD 0x9B FF FF) -> WHITE/BLACK + hint (Clio telnet.l:944-957)
+        // C18+C00+C255 (0xAD 0x9B FF FF) -> WHITE/BLACK + hint
         var h = new ParserHarness();
         h.Feed(0xAD, 0x9B, 0xFF, 0xFF);
         Assert.Equal([StaleStats.AllStats], h.ProbeHints);

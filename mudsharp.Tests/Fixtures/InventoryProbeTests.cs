@@ -19,7 +19,9 @@ public class InventoryProbeTests : IDisposable
     private const string InvProbe  = "\x1b-[FES,FEI\x1b-]";
     private const string FullProbe = "\x1b-[FES,FEW,FEI\x1b-]";
 
-    private static readonly byte[] GameModeEntry = [0x9D, 0x9C, 0xFF, 0xFF];
+    // C02+C01 opens the room-short frame and the second FF FF closes it, as the server does, so the
+    // lines that follow hold no code.
+    private static readonly byte[] GameModeEntry = [0x9D, 0x9C, 0xFF, 0xFF, 0xFF, 0xFF];
 
     private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(80);
     private static readonly TimeSpan MinSpacing = TimeSpan.FromMilliseconds(50);
@@ -56,7 +58,7 @@ public class InventoryProbeTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private void Feed(string ascii) => _session.Feed(Encoding.Latin1.GetBytes(ascii));
+    private void Feed(string ascii) => _session.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames(ascii)));
 
     private List<string> Sent()
     {
@@ -92,6 +94,41 @@ public class InventoryProbeTests : IDisposable
         Assert.Equal(1, CountContaining(InvProbe));
         Advance(WellPastTheDebounce);
         Assert.Equal(1, CountContaining(InvProbe));   // one-shot: it does not come round again
+    }
+
+    /// <summary>The change lines hold no code on the wire. The same words under a code of another
+    /// family (a broadcast, a room short, a speech frame) are not the game's report and arm no probe.
+    /// A 99 colour on the item name is not a code.</summary>
+    [Theory]
+    [InlineData(6, 6, 0)]
+    [InlineData(2, 1, 0)]
+    [InlineData(9, 0, 0)]
+    [InlineData(99, 9, 1)]
+    public void AChangeLineUnderACode_ArmsNoProbe(int family, int sub, int probes)
+    {
+        EnterCombat();
+        var iac = ((char)0xFF).ToString();
+        var frame = string.Concat(
+            ((char)(0x9B + family)).ToString(), ((char)(0x9B + sub)).ToString(), iac, iac,
+            "Axe0 dropped.", iac, iac, CombatWire.ServerEol);
+
+        _session.Feed(Encoding.Latin1.GetBytes(frame));
+        Advance(WellPastTheDebounce);
+
+        Assert.Equal(probes, CountContaining(InvProbe));
+    }
+
+    /// <summary>The server echoes a typed command with a bare CR LF, so typing a change line is not the
+    /// game reporting one.</summary>
+    [Fact]
+    public void AnEchoOfAChangeLine_ArmsNoProbe()
+    {
+        EnterCombat();
+
+        _session.Feed(Encoding.Latin1.GetBytes("Axe0 dropped.\r\n"));
+        Advance(WellPastTheDebounce);
+
+        Assert.Equal(0, CountContaining(InvProbe));
     }
 
     [Fact]
@@ -199,11 +236,11 @@ public class InventoryProbeTests : IDisposable
         session.OutgoingBytes += b => { lock (gate) sent.Add(Encoding.Latin1.GetString(b)); };
 
         session.Feed(GameModeEntry);
-        session.Feed(Encoding.Latin1.GetBytes("You attack the rat17 with the axe0.\r\n"));
+        session.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames("You attack the rat17 with the axe0.\r\n")));
         clock.Advance(TimeSpan.FromMilliseconds(150));
         lock (gate) sent.Clear();
 
-        session.Feed(Encoding.Latin1.GetBytes("Axe0 dropped.\r\n"));
+        session.Feed(Encoding.Latin1.GetBytes("Axe0 dropped." + CombatWire.ServerEol));
         clock.Advance(TimeSpan.FromMilliseconds(800));   // past the stale delay AND past the inventory debounce
 
         lock (gate)
@@ -242,11 +279,11 @@ public class InventoryProbeTests : IDisposable
         }
 
         session.Feed(GameModeEntry);
-        session.Feed(Encoding.Latin1.GetBytes("You attack the rat17 with the axe0.\r\n"));
+        session.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames("You attack the rat17 with the axe0.\r\n")));
         clock.Advance(MinSpacing + Debounce);
         lock (gate) sent.Clear();
 
-        session.Feed(Encoding.Latin1.GetBytes("Axe0 dropped.\r\n"));
+        session.Feed(Encoding.Latin1.GetBytes("Axe0 dropped." + CombatWire.ServerEol));
 
         clock.Advance(Debounce);                       // the un-guarded deadline comes and goes
         Assert.Equal(0, Probes());

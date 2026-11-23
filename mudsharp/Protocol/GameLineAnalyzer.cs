@@ -77,6 +77,9 @@ internal sealed class GameLineAnalyzer
         @"(?:^|points\s+)value:\s*(-?[\d,]+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>"12 02 SCORE information" (mud2_FE4.txt): the frame the score sheet prints in.</summary>
+    private static readonly C1Code ScoreInformation = new(12, 2);
+
     // "(Persona saved on [+N = ]M,NNN)."
     //
     // Both halves are captured. Flee costs arrive here as a negative and nowhere else at all.
@@ -203,7 +206,11 @@ internal sealed class GameLineAnalyzer
         // "score: N,NNN points   this game: N points   value: N,NNN points" - three figures.
         // Score keeps its historical "only when > 0" guard (a bare 0 is not worth trusting from a
         // loose text match); this game / value are taken at face value, zero included.
-        m = ScoreRegex.Match(text);
+        //
+        // Only inside the SCORE information frame (C12.02): 925 of 925 "score:" lines in the wire
+        // table are in it, and a line of that shape anywhere else is somebody's text.
+        bool inScoreSheet = line.Codes.Contains(ScoreInformation);
+        m = inScoreSheet ? ScoreRegex.Match(text) : Match.Empty;
         if (m.Success)
         {
             int? score = TryStripCommas(m.Groups[1].Value, out var total) && total > 0 ? total : null;
@@ -213,8 +220,9 @@ internal sealed class GameLineAnalyzer
         }
 
         // Wrapped tail of the score line ("points        value:  9,534 points").
-        if (text.Contains("value:", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("this game:", StringComparison.OrdinalIgnoreCase))
+        if (inScoreSheet
+            && (text.Contains("value:", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("this game:", StringComparison.OrdinalIgnoreCase)))
         {
             var (thisGame, value) = MatchScoreExtras(text);
             if (thisGame is not null || value is not null)
@@ -264,18 +272,20 @@ internal sealed class GameLineAnalyzer
     /// merges every snapshot field into a running state, so a delta living there would be re-reported
     /// on every subsequent line until something overwrote it.</para>
     ///
-    /// <para><c>GameStatsSnapshot.Score</c> takes the same total from the C89 code that brackets it
-    /// (see <see cref="C1Scope.StatValue"/>); this reads the digits the code brackets, so the two are
-    /// the same characters read twice.</para>
+    /// <para>The total is <paramref name="codedTotal"/>, the C89 score reading the parser took from the
+    /// code that brackets it (see <see cref="C1Scope.StatValue"/>). A line without that code is not
+    /// the game's, so there is nothing to read; the caller passes null and gets false. The prose
+    /// contributes only the delta.</para>
     /// </summary>
-    internal static bool TryReadScoreSave(string text, out ScoreSave save)
+    /// <param name="codedTotal">The line's C89 score reading, or null when it carried none.</param>
+    internal static bool TryReadScoreSave(string text, int? codedTotal, out ScoreSave save)
     {
         save = null!;
-        if (!text.Contains("(Persona saved on "))
+        if (codedTotal is not int total || !text.Contains("(Persona saved on "))
             return false;
 
         var m = PersonaSavedScoreRegex.Match(text);
-        if (!m.Success || !TryStripCommas(m.Groups["total"].Value, out var total))
+        if (!m.Success)
             return false;
 
         // Null, not zero, when the line carried no delta: those 60 lines are a reset or a shell-exit

@@ -1,3 +1,4 @@
+using MudSharp.Tests.Fixtures;
 using MudSharp.Combat;
 using MudSharp.Models;
 
@@ -13,10 +14,10 @@ public sealed class PlayerOpponentTests
 {
     private static readonly DateTime T0 = new(2026, 10, 8, 9, 19, 13, DateTimeKind.Utc);
 
-    private static StyledLine Line(string text) => new([new StyledSpan(text, TextStyle.Default)]);
+    private static StyledLine Line(string text) => CombatWire.Line(text);
 
     private static StyledLine FightStartLine(string text) =>
-        new([new StyledSpan(text, TextStyle.Default)], kind: LineKind.FightStart);
+        CombatWire.Line(text, LineKind.FightStart);
 
     private static (CombatTracker Tracker, List<CombatEvent> Seen) Opened()
     {
@@ -249,7 +250,7 @@ public sealed class PlayerOpponentTests
     // ---- Verbatim from 2026-10-08 (run 271) --------------------------------------------------
 
     private static StyledLine FightEndLine(string text) =>
-        new([new StyledSpan(text, TextStyle.Default)], kind: LineKind.FightEnd);
+        CombatWire.Line(text, LineKind.FightEnd);
 
     /// <summary>10:29:39-40. He drank a potion, faded (05.00.05), and the next frame ended the fight
     /// with the anonymous word in the sentence: <c>[A3][A7]You can fight someone no longer.</c> The

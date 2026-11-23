@@ -60,7 +60,8 @@ public class CombatSessionFightEndTests : IDisposable
         // Enter game mode and run the post-select setup batch to completion, so its swallow window
         // is closed and ordinary game lines reach the combat tracker (mirrors PostSelectSetupTests).
         Feed(RoomShortCode);
-        Prompt(); Feed(Echoes);
+        Feed(Pop);                // an empty room short: the frame is closed, as the server closes it
+        Prompt(); Feed(Encoding.Latin1.GetBytes(Echoes));   // the typed commands' echo: a bare CR LF
         Prompt(); Feed(AutoFexReply);
         Prompt(); Feed(ScoreSheet);
         Prompt();
@@ -73,7 +74,7 @@ public class CombatSessionFightEndTests : IDisposable
     }
 
     private void Feed(byte[] data) => _session.Feed(data);
-    private void Feed(string ascii) => _session.Feed(Encoding.Latin1.GetBytes(ascii));
+    private void Feed(string ascii) => _session.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames(ascii)));
     private void Prompt() => _session.Feed(PromptBytes);
 
     /// <summary>A room short description arriving at column 0, exactly as movement or `look` draws it.</summary>
@@ -81,7 +82,9 @@ public class CombatSessionFightEndTests : IDisposable
     {
         Feed("\r\n");             // guarantee line start
         Feed(RoomShortCode);      // C02+C01 at line start -> this line is a room short
-        Feed(shortDescription + "\r\n");
+        Feed(shortDescription);
+        Feed(Pop);                // the server closes the room short's frame; lines after it hold no code
+        Feed("\r\n");
     }
 
     private void StartFight()

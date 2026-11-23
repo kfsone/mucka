@@ -228,6 +228,17 @@ public sealed class RailFloatBudget
     /// strand a slot forever.</para></summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromMilliseconds(3000);
 
+    /// <summary>
+    /// Each pooled float element's fixed box width, in dp. Fixed so the element is ARRANGED once and
+    /// never again: a float's whole position is then a translation off that one arranged rectangle,
+    /// which keeps a combat event out of layout entirely. The widest string a float can carry is a
+    /// five-character bracket, and this holds it. The box's left edge is placed at the origin
+    /// <c>CombatRailView.FloatOriginDp</c> returns, which is clear of the name column, moved sideways
+    /// by <c>RailFloatPlacement.For</c>'s zig for a later blow of the same tick; it is not centred on
+    /// the anchor. No test checks that this width from there stays inside the panel.
+    /// </summary>
+    public const double BoxWidthDp = 92.0;
+
     private readonly bool[] _busy = new bool[MaxInFlight];
     private readonly int[] _anchor = new int[MaxInFlight];
     private readonly int[] _cluster = new int[MaxInFlight];

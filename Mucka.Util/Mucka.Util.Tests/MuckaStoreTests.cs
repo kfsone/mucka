@@ -172,7 +172,103 @@ public sealed class MuckaStoreTests : IDisposable
         var report = Assert.Single(reports);
         Assert.Contains(nameof(PoisonRow), report);
         Assert.Contains("poisoned row", report);   // the original cause survives the wrapping
-        Assert.Contains("3 queued rows dropped", report);
+        Assert.Contains("4 queued rows dropped", report);   // the poison row's batch, and the three behind it
+    }
+
+    // -- A locked database ---------------------------------------------------------------------
+
+    /// <summary>The shortest waits the writer's connection has (its command timeout is whole seconds),
+    /// so a lock held for a couple of seconds is longer than one attempt and the writer has to
+    /// retry.</summary>
+    private static StoreWriterPolicy QuickPolicy(int maxAttempts) =>
+        new(BusyTimeoutMs: 1000, RetryBackoff: TimeSpan.FromMilliseconds(100), MaxAttempts: maxAttempts);
+
+    /// <summary>A second connection holding the database's write lock until disposed. Not pooled: a
+    /// pooled connection would go back to the pool still inside its transaction.</summary>
+    private SqliteConnection HoldWriteLock()
+    {
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = DbPath, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString());
+        connection.Open();
+        using var begin = connection.CreateCommand();
+        begin.CommandText = "BEGIN IMMEDIATE;";
+        begin.ExecuteNonQuery();
+        return connection;
+    }
+
+    private List<long> WireSeqs()
+    {
+        using var connection = MuckaDb.OpenRead(DbPath);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT seq FROM wire ORDER BY id;";
+        using var reader = command.ExecuteReader();
+        var seqs = new List<long>();
+        while (reader.Read())
+            seqs.Add(reader.GetInt64(0));
+        return seqs;
+    }
+
+    /// <summary>A lock another process holds for a while is not a dead database: the batch is kept
+    /// and written once the lock is gone, in order, with rows queued during the wait following it.</summary>
+    [Fact]
+    public void A_transient_lock_keeps_the_batch_and_writes_it_when_the_lock_clears()
+    {
+        var reports = new List<string>();
+        var store = new MuckaStore(DbPath, "test", onError: (context, _) => { lock (reports) reports.Add(context); },
+            writerPolicy: QuickPolicy(maxAttempts: 5));
+        try
+        {
+            var blocker = HoldWriteLock();
+            try
+            {
+                store.Enqueue(new GoodRow(store.SessionId, 1));
+                Thread.Sleep(1500);                       // past the first attempt (a second long) and into the retry
+                store.Enqueue(new GoodRow(store.SessionId, 2));
+                Assert.False(store.IsFaulted, "a lock must not fault the store while attempts remain");
+            }
+            finally
+            {
+                blocker.Dispose();                        // rolls the lock back
+            }
+
+            WaitUntil(() => CountWire() == 2, "the batch should land once the lock is gone");
+            Assert.False(store.IsFaulted);
+            Assert.Equal([1L, 2L], WireSeqs());
+            lock (reports) Assert.Empty(reports);
+        }
+        finally
+        {
+            store.Dispose();
+        }
+    }
+
+    /// <summary>A lock that outlasts every attempt is a persistent failure: the store faults once and
+    /// the batch is counted as dropped.</summary>
+    [Fact]
+    public void A_lock_that_outlasts_every_attempt_faults_the_store()
+    {
+        var reports = new List<string>();
+        var store = new MuckaStore(DbPath, "test", onError: (context, ex) => { lock (reports) reports.Add(context + " :: " + ex.Message); },
+            writerPolicy: QuickPolicy(maxAttempts: 3));
+        var blocker = HoldWriteLock();
+        try
+        {
+            store.Enqueue(new GoodRow(store.SessionId, 1));
+            store.Enqueue(new GoodRow(store.SessionId, 2));
+
+            WaitUntil(() => store.IsFaulted, "a lock held through every attempt should fault the store");
+        }
+        finally
+        {
+            blocker.Dispose();
+            store.Dispose();
+        }
+
+        string report;
+        lock (reports) report = Assert.Single(reports);
+        Assert.Contains("recording stopped", report);
+        Assert.Contains("2 queued rows dropped", report);
+        Assert.Equal(0, CountWire());
     }
 
     [Fact]

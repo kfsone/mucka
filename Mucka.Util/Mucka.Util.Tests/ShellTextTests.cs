@@ -320,6 +320,21 @@ public class ShellTextTests
         Assert.Equal(new ExaminePersona("Nessa", "female", 7308, 11), personae[2]);
     }
 
+    /// <summary>A figure that does not fit an int leaves its entry out; it never throws, and the entries
+    /// either side of it still parse.</summary>
+    [Fact]
+    public void ParseExaminePersonae_LeavesOutAnEntryWhoseFigureOverflows_AndDoesNotThrow()
+    {
+        var raw = "Ollie      Score: 9252 Played: 11 male Str: 1 " +
+                  "Evil       Score: 99999999999999999999 Played: 1 male Str: 1 " +
+                  "Nessa      Score: 7308 Played: 99999999999 female Str: 1 " +
+                  "Flibble    Score: 2962 Played: 12 male Str: 1";
+
+        var personae = ShellText.ParseExaminePersonae(ShellText.NormalizeWhitespace(raw));
+
+        Assert.Equal(["Ollie", "Flibble"], personae.Select(p => p.Name));
+    }
+
     [Fact]
     public void NormalizeWhitespace_CollapsesWrapArtifactsAndTrims()
     {

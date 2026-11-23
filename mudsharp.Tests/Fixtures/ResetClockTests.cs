@@ -92,7 +92,7 @@ public class ResetClockTests
 
     private static Harness LockedViaDiscovery()
     {
-        using var h = CoarseStraddled();
+        var h = CoarseStraddled();
         Routine(h, 904_000);                      // ~6 s out -> arms discovery (no sample until +1 s lead)
         DriveDiscovery(h, 904_000, rtt: 50);
         return h;
@@ -191,6 +191,39 @@ public class ResetClockTests
         h.NowMs = 935_000;
         h.Clock.Observe(90, fresh: true, 935_000);             // reset fired (time up)
         Assert.Equal(ResetPhase.CoarseOnly, h.Snap.Phase);
+    }
+
+    /// <summary>A routine reading is folded at its reply time with no RTT/2 correction, so a reading
+    /// stamped just before a minute edge and delayed in transit sits entirely above a tight lock. That
+    /// is a late reading and not a reset: the lock is reopened for verification and the phase is not
+    /// left on CoarseOnly, from which nothing ever re-locks.</summary>
+    [Fact]
+    public void ALateReading_JustAboveTheLockedWindow_ContradictsTheLock_AndIsNotAReset()
+    {
+        var h = LockedViaDiscovery();
+        Assert.Equal(ResetPhase.Locked, h.Snap.Phase);
+
+        const long stamped = R - 30_000 - 100;      // 100 ms before the 1 -> 0 edge: still reads 1
+        Assert.Equal(1, Val(stamped));
+        h.NowMs = stamped + 1_500;                  // delivered 1.5 s late
+        h.Clock.Observe(Val(stamped), fresh: true, h.NowMs);
+
+        Assert.Contains(h.Notes, n => n.Contains("late reading"));
+        Assert.Equal(ResetPhase.Coarse, h.Snap.Phase);
+        Assert.False(h.DiscoveryHold);
+    }
+
+    /// <summary>A jump of half a minute or more is the server's reset, and says so in the log.</summary>
+    [Fact]
+    public void AReadingFarAboveTheLockedWindow_IsAReset_AndAnnotatesIt()
+    {
+        var h = LockedViaDiscovery();
+
+        h.NowMs = 935_000;
+        h.Clock.Observe(90, fresh: true, 935_000);
+
+        Assert.Equal(ResetPhase.CoarseOnly, h.Snap.Phase);
+        Assert.Contains(h.Notes, n => n.StartsWith("reset:", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -309,6 +342,81 @@ public class ResetClockTests
         Routine(h, 905_000);
         Assert.Equal(ResetPhase.Discovering, h.Snap.Phase);
         Assert.True(h.DiscoveryHold);
+    }
+
+    // ---- After Dispose ----------------------------------------------------------------------
+
+    /// <summary>A timer that throws, as System.Threading.Timer does, once it has been disposed.</summary>
+    private sealed class DisposedThrowsTimer : ISessionTimer
+    {
+        public bool Disposed;
+        public int Changes;
+        public void Change(TimeSpan due, TimeSpan period)
+        {
+            ObjectDisposedException.ThrowIf(Disposed, this);
+            Changes++;
+        }
+        public void Stop() => ObjectDisposedException.ThrowIf(Disposed, this);
+        public void Dispose() => Disposed = true;
+    }
+
+    private static (ResetClock clock, DisposedThrowsTimer timer, long[] now) SelfScheduledClock()
+    {
+        var timer = new DisposedThrowsTimer();
+        var now = new long[1];
+        var o = Options();
+        var clock = new ResetClock(new ResetClockOptions
+        {
+            SelfSchedule = true,
+            ArmUncertaintySec = o.ArmUncertaintySec,
+            SuccessTargetSec = o.SuccessTargetSec,
+            ApproachSec = o.ApproachSec,
+            SampleSpacing = o.SampleSpacing,
+            ClearChannelLead = o.ClearChannelLead,
+            SampleTimeout = o.SampleTimeout,
+            SampleCap = o.SampleCap,
+            ProbeBudget = o.ProbeBudget,
+            MaxReplyAgeToArm = o.MaxReplyAgeToArm,
+            FinishUpDuration = o.FinishUpDuration,
+        }, () => true, () => true, _ => { }, () => now[0], timerFactory: _ => timer);
+        return (clock, timer, now);
+    }
+
+    /// <summary>A reading that races Dispose reaches Observe, PumpLocked and ReArmTimerLocked after
+    /// the timer is gone. None may throw: the read loop folds readings on a thread Dispose does not
+    /// stop.</summary>
+    [Fact]
+    public void ObserveAfterDispose_ThatWouldArmDiscovery_DoesNothingAndDoesNotThrow()
+    {
+        var (clock, timer, now) = SelfScheduledClock();
+        clock.OnGameModeEntered();
+        now[0] = 847_500; clock.Observe(Val(847_500), fresh: true, 847_500);
+        now[0] = 852_500; clock.Observe(Val(852_500), fresh: true, 852_500);
+        Assert.Equal(0, timer.Changes);
+
+        clock.Dispose();
+        var before = clock.Snapshot();
+
+        now[0] = 904_000;
+        clock.Observe(Val(904_000), fresh: true, 904_000);   // would enter discovery and arm the timer
+
+        Assert.Equal(0, timer.Changes);
+        Assert.Equal(before, clock.Snapshot());
+    }
+
+    [Fact]
+    public void LifecycleCallsAfterDispose_DoNotThrow()
+    {
+        var (clock, _, now) = SelfScheduledClock();
+        clock.OnGameModeEntered();
+        now[0] = 847_500; clock.Observe(Val(847_500), fresh: true, 847_500);
+        clock.Dispose();
+
+        clock.OnGameModeExited();
+        clock.OnGameModeEntered();
+        clock.NoteAutoResetInitiated(900_000);
+        clock.PumpForTest();
+        clock.Dispose();
     }
 
     // ---- The monotonic clock ----------------------------------------------------------------

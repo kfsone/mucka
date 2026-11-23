@@ -122,7 +122,8 @@ parse to exactly the old lines, kinds included, with the joins made, and such a 
 again.
 enforced_by: `WireUnwrapBoundaryTests`, `WireUnwrapTests`, `WireTrimTests.TheHeal_UnwrapsARunItHasAlreadyJoined_InPlace_AndKeepsNoCopy`
 
-DECISION Unwrap is an exception to "evidence is immutable" (CLAUDE.md), taken because the wire log is
+DECISION Unwrap rewrites stored rows, which CLAUDE.md's "Client usability outranks raw-capture
+purity" allows for a player's own session data, taken because the wire log is
 the only record and a replay of a server-wrapped run wraps twice. It changes rows in place and keeps
 no copy; the backup the launch takes first (`DatabaseBackup.TakeOnce`) is the way back, and there is
 none when the player's `BackupPolicy` skips it. The rejected

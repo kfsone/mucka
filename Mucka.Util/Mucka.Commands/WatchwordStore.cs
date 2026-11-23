@@ -1,7 +1,6 @@
-using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace Mucka.Core;
+namespace Mucka.Commands;
 
 /// <summary>
 /// Parses watchword rules from mucka.ini and matches incoming game lines,
@@ -10,7 +9,7 @@ namespace Mucka.Core;
 /// The rules are hand-written; nothing in the app emits a [watch] section. On Android
 /// mucka.ini sits in private app storage, so there are no slots there in practice.
 ///
-/// Config format (mucka.ini, at SettingsStore.ResolvePath):
+/// Config format (mucka.ini, the file <see cref="Load"/> is given):
 ///
 ///   [watch]
 ///   slotname = trigger prefix...trigger suffix
@@ -24,7 +23,7 @@ namespace Mucka.Core;
 ///
 /// In outgoing command text, $slotname is replaced by the queued answer (then cleared).
 /// </summary>
-internal sealed class WatchwordStore
+public sealed class WatchwordStore
 {
     private const int MaxCapture = 80;
     private const int MaxAnswer  = 48;
@@ -73,11 +72,11 @@ internal sealed class WatchwordStore
 
     private WatchwordStore() { }
 
-    public static WatchwordStore Load()
+    /// <summary>The store for the rules in <paramref name="path"/>, the same mucka.ini the settings
+    /// come from; empty when the file does not exist.</summary>
+    public static WatchwordStore Load(string path)
     {
         var store = new WatchwordStore();
-        // The same mucka.ini the settings come from.
-        var path = SettingsStore.ResolvePath();
         if (File.Exists(path))
             store.LoadFile(path);
         return store;

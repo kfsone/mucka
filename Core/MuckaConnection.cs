@@ -24,7 +24,7 @@ namespace Mucka.Core;
 ///   Consumers must marshal to their UI thread.
 /// - OutgoingBytes from MudSession are enqueued on the caller thread and written asynchronously.
 /// </summary>
-public sealed class MuckaConnection : IAsyncDisposable
+public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
 {
     private readonly MudSession _session;
     private MudLoginHandler? _loginHandler;
@@ -526,7 +526,7 @@ public sealed class MuckaConnection : IAsyncDisposable
     /// Local formatting stops the server wrapping; <see cref="Mucka.Terminal.LineWrapper"/> wraps at
     /// whatever width the pane has.
     /// </summary>
-    internal void SendClientModeEntry()
+    public void SendClientModeEntry()
     {
         _session.SetWindowSize(_windowCols, ShellRows);
         _session.Send(ClientModeEntry.Bytes.ToArray());
@@ -840,7 +840,8 @@ public sealed class MuckaConnection : IAsyncDisposable
         // The parser opens a prompt container only in game mode, so this is never raised outside it
         // (GamePromptTests.PromptClosed_NeverFiresOutsideGameMode).
         _session.PromptClosed     += _wireLog.CloseUnit;
-        _session.LineReady         += l => { _sessionEnd.NoteLine(l.PlainText); NoteBannerLine(l.PlainText); _clog.OnLineReady(l); LineReady?.Invoke(l); };
+        _session.LineHandlerFaulted += ex => CrashLog.Write("LineReady", ex);
+        _session.LineReady         += l => { _sessionEnd.NoteLine(l.PlainText); NoteBannerLine(l.PlainText); _clog.OnLineReady(l); RaiseLineReady(l); };
         _session.StatsUpdated       += s => { _clog.OnStatsUpdated(s); _fightRecorder.OnStatsUpdated(s); _swingLedger.OnStatsUpdated(s); StatsUpdated?.Invoke(s); };
         _session.StatusEffectsChanged += s => { _clog.OnStatusEffectsChanged(s); _fightRecorder.OnStatusEffectsChanged(s); _swingLedger.OnStatusEffectsChanged(s); StatusEffectsChanged?.Invoke(s); };
         _session.InCombatChanged     += OnSessionInCombatChanged;
@@ -924,6 +925,20 @@ public sealed class MuckaConnection : IAsyncDisposable
         _session.ResetEstimateChanged   += () => ResetEstimateChanged?.Invoke();
         _session.ResetObservationRecorded += OnResetObservation;
         _session.ResetDiagnostic        += OnResetDiagnostic;
+    }
+
+    // One subscriber's exception is logged and the rest still see the line: this runs on the read
+    // loop, which a throw would end.
+    private void RaiseLineReady(StyledLine line)
+    {
+        var handlers = LineReady;
+        if (handlers is null)
+            return;
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try { ((Action<StyledLine>)handler)(line); }
+            catch (Exception ex) { CrashLog.Write("LineReady", ex); }
+        }
     }
 
     // Reset-projection incident (unanswered sample, lock contradiction, auto-reset anchor) -> capture

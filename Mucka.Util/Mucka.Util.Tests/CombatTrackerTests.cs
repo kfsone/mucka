@@ -1,3 +1,4 @@
+using MudSharp.Tests.Fixtures;
 using MudSharp.Combat;
 using MudSharp.Models;
 using Mucka.Combat;
@@ -11,7 +12,7 @@ namespace Mucka.Util.Tests;
 /// </summary>
 public class CombatTrackerTests
 {
-    private static StyledLine Line(string text) => new([new StyledSpan(text, TextStyle.Default)]);
+    private static StyledLine Line(string text) => CombatWire.Line(text);
 
     /// <summary>The frame prompt as the parser delivers it: a PARTIAL line. In game mode it is the
     /// only partial line there is, which is what lets CombatTracker see frame boundaries at all - see
@@ -23,7 +24,7 @@ public class CombatTrackerTests
     /// LineKind.FightEnd. The tracker treats that tag as authoritative about the FACT of an end
     /// regardless of the wording, which is the only defence against a phrasing nobody has seen.</summary>
     private static StyledLine FightEndLine(string text) =>
-        new([new StyledSpan(text, TextStyle.Default)], kind: LineKind.FightEnd);
+        CombatWire.Line(text, LineKind.FightEnd);
 
     private static (CombatTracker tracker, List<bool> inCombat, List<CombatEvent> events) NewTracker()
     {
@@ -765,7 +766,9 @@ public class CombatTrackerTests
         var t0 = DateTime.UtcNow;
 
         t.Observe(Line("You attack the wyvern, using the pitchfork as a weapon."), t0);
-        t.Observe(Line(line), t0.AddMilliseconds(10));
+        // 08 12 with the plain kind: the wording's own reading, apart from the FightEnd kind that the
+        // parser gives the code on the wire (which closes a sole engaged creature).
+        t.Observe(PlayerLine(line, LineKind.Normal, new C1Code(8, 12)), t0.AddMilliseconds(10));
 
         Assert.True(t.InCombat);
         var ended = Assert.Single(events, e => e.Kind == CombatEventKind.FightEndOther);
@@ -1040,7 +1043,7 @@ public class CombatTrackerTests
         Assert.Equal(1, LastUnseen(events).Count);
 
         // A rat the player never engaged leaves the room.
-        t.Observe(Line("The rat3 has fled by going north."), t0.AddSeconds(2));
+        t.Observe(CombatWire.Uncoded("The rat3 has fled by going north."), t0.AddSeconds(2));
 
         Assert.DoesNotContain(events, e => e.Kind == CombatEventKind.NpcFled);
         Assert.Equal(1, LastUnseen(events).Count);
@@ -1078,7 +1081,7 @@ public class CombatTrackerTests
         t.Observe(Line("Something is about to attack you."), t0.AddSeconds(1));
         t.Observe(Line("Something hits you (55/90)."), t0.AddSeconds(2));
 
-        t.Observe(Line("The rat18 has fled by going north."), t0.AddSeconds(3));
+        t.Observe(CombatWire.Uncoded("The rat18 has fled by going north."), t0.AddSeconds(3));
         Assert.True(t.InCombat);
 
         t.Observe(FightEndLine("You can fight it no longer."), t0.AddSeconds(3));
@@ -1086,5 +1089,311 @@ public class CombatTrackerTests
         Assert.False(t.InCombat);
         Assert.Equal(AnonymousOpponent.Group, Assert.Single(events, e => e.Kind == CombatEventKind.FightEndOther).NpcName);
         Assert.DoesNotContain(events, e => e.NpcName == "rat18");
+    }
+
+    // -- Server text is never trusted to fit an int, and a player's words are never combat ----------
+
+    /// <summary>A figure longer than any real one matches no pattern, so the parse that reads it is
+    /// never reached. "(99999999999/5)" is what a player can type; it must not throw on the read
+    /// loop.</summary>
+    [Theory]
+    [InlineData("The rat17 hits you (99999999999/5).")]
+    [InlineData("The rat17 hits you (5/99999999999).")]
+    [InlineData("You hit the rat17 (99999999999-5).")]
+    [InlineData("You hit the rat17 (5-99999999999).")]
+    [InlineData("You hit the rat17 (99999999999).")]
+    [InlineData("The rat17 has a stamina lying between 99999999999 and 5.")]
+    [InlineData("The rat17 has a stamina lying between 5 and 99999999999.")]
+    public void AnOversizedFigure_MatchesNothingAndDoesNotThrow(string text)
+    {
+        var (t, _, events) = NewTracker();
+        var now = DateTime.UtcNow;
+        t.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+        var before = events.Count;
+
+        var thrown = Record.Exception(() => t.Observe(Line(text), now.AddSeconds(1)));
+
+        Assert.Null(thrown);
+        Assert.DoesNotContain(events.Skip(before), e => e.Kind is CombatEventKind.Hit or CombatEventKind.HitByNpc
+            or CombatEventKind.NpcStaminaRead);
+    }
+
+    [Theory]
+    [InlineData("The rat17 hits you (999999/999999).", CombatEventKind.HitByNpc, 999999, 999999)]
+    [InlineData("You hit the rat17 (999999-999999).", CombatEventKind.Hit, 999999, 999999)]
+    public void ASixDigitFigure_StillParses(string text, CombatEventKind kind, int lo, int hi)
+    {
+        var (t, _, events) = NewTracker();
+        var now = DateTime.UtcNow;
+        t.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+        t.Observe(Line(text), now.AddSeconds(1));
+
+        var e = Assert.Single(events, x => x.Kind == kind);
+        Assert.Equal(lo, e.RangeLow);
+        Assert.Equal(hi, e.RangeHigh);
+    }
+
+    private static StyledLine PlayerLine(string text, LineKind kind = LineKind.Normal, params C1Code[] codes) =>
+        new([new StyledSpan(text, TextStyle.Default)], kind: kind, codes: codes);
+
+    /// <summary>Every combat sentence, sent as speech, an emote or a note, is the player's text and
+    /// feeds nothing. The speech arrives as LineKind.Chat; a note carries its own code.</summary>
+    [Theory]
+    [InlineData("You attack the rat17.", LineKind.Chat, 0, 0)]
+    [InlineData("You have killed the rat17.", LineKind.Chat, 0, 0)]
+    [InlineData("The rat17 hits you (84/90).", LineKind.Chat, 0, 0)]
+    [InlineData("You attack the rat17.", LineKind.Normal, 9, 5)]
+    [InlineData("You have killed the rat17.", LineKind.Normal, 9, 2)]
+    [InlineData("You attack the rat17.", LineKind.Normal, 12, 6)]
+    [InlineData("You have killed the rat17.", LineKind.Normal, 12, 6)]
+    public void PlayerAuthoredCombatText_FeedsNothing(string text, LineKind kind, int family, int sub)
+    {
+        var (t, inCombat, events) = NewTracker();
+        var codes = family == 0 ? [] : new[] { new C1Code(family, sub) };
+
+        t.Observe(PlayerLine(text, kind, codes), DateTime.UtcNow);
+
+        Assert.Empty(events);
+        Assert.Empty(inCombat);
+        Assert.False(t.InCombat);
+    }
+
+    // -- The code says what happened; the prose says which creature ----------------------------------
+
+    /// <summary>A sentence the game sent under a different code of its family is not that sentence.
+    /// Under its own code it is read. Each row is a line, the code the wire table has it under, a
+    /// different code of the same family, and the kind it makes.</summary>
+    [Theory]
+    [InlineData("You hit the rat17 (5-9).", 8, 1, 3, CombatEventKind.Hit)]
+    [InlineData("You miss the rat17.", 8, 2, 1, CombatEventKind.Miss)]
+    [InlineData("The rat17 hits you (84/90).", 8, 3, 4, CombatEventKind.HitByNpc)]
+    [InlineData("The rat17 misses you.", 8, 4, 3, CombatEventKind.MissByNpc)]
+    [InlineData("The rat17 offers to withdraw from your fight if you do likewise.", 8, 7, 10, CombatEventKind.NpcWithdrawOffer)]
+    [InlineData("The rat17 has fled by going north.", 8, 11, 12, CombatEventKind.NpcFled)]
+    [InlineData("The rat17 has a stamina lying between 90 and 99.", 11, 19, 0, CombatEventKind.NpcStaminaRead)]
+    public void ACombatSentence_IsReadUnderItsOwnCode_AndNotUnderAnotherOfItsFamily(
+        string text, int family, int sub, int otherSub, CombatEventKind kind)
+    {
+        var now = DateTime.UtcNow;
+
+        var (own, _, ownEvents) = NewTracker();
+        own.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+        var before = ownEvents.Count;
+        own.Observe(PlayerLine(text, LineKind.Normal, new C1Code(family, sub)), now.AddSeconds(1));
+        Assert.Contains(ownEvents.Skip(before), e => e.Kind == kind);
+
+        var (other, _, otherEvents) = NewTracker();
+        other.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+        before = otherEvents.Count;
+        other.Observe(PlayerLine(text, LineKind.Normal, new C1Code(family, otherSub)), now.AddSeconds(1));
+        Assert.DoesNotContain(otherEvents.Skip(before), e => e.Kind == kind);
+    }
+
+    [Fact]
+    public void AKillSentenceUnderTheDeathCode_DoesNotCloseAFight()
+    {
+        var (t, _, _) = NewTracker();
+        var now = DateTime.UtcNow;
+        t.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+
+        t.Observe(PlayerLine("You have killed the rat17.", LineKind.Normal, new C1Code(8, 9)), now.AddSeconds(1));
+        Assert.True(t.InCombat);
+
+        t.Observe(PlayerLine("You have killed the rat17.", LineKind.Normal, new C1Code(8, 8)), now.AddSeconds(2));
+        Assert.False(t.InCombat);
+    }
+
+    /// <summary>The server echoes a typed command uncoded, so a combat sentence with no code is the
+    /// player's own text and feeds nothing: it neither ends the open fight nor scores in it.</summary>
+    [Theory]
+    [InlineData("You hit the rat17 (5-9).")]
+    [InlineData("You miss the rat17.")]
+    [InlineData("The rat17 hits you (84/90).")]
+    [InlineData("The rat17 misses you.")]
+    [InlineData("You have killed the rat17.")]
+    [InlineData("The rat17 has killed you.")]
+    [InlineData("You have fled by going north.")]
+    [InlineData("The rat17 has fled by going north.")]
+    [InlineData("The rat17 has a stamina lying between 90 and 99.")]
+    public void ATypedEchoOfACombatSentence_FeedsNothingIntoAnOpenFight(string text)
+    {
+        var (t, _, events) = NewTracker();
+        var now = DateTime.UtcNow;
+        t.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+        Assert.True(t.InCombat);
+        var before = events.Count;
+
+        t.Observe(CombatWire.Uncoded(text), now.AddSeconds(1));
+
+        Assert.True(t.InCombat);
+        Assert.Equal(before, events.Count);
+    }
+
+    [Theory]
+    [InlineData("You attack the rat17, using the axe0 as a weapon.")]
+    [InlineData("The rat17 is snarling at you hungrily.")]
+    public void ATypedEchoOfAFightStart_OpensNoFight(string text)
+    {
+        var (t, inCombat, events) = NewTracker();
+
+        t.Observe(CombatWire.Uncoded(text), DateTime.UtcNow);
+
+        Assert.False(t.InCombat);
+        Assert.Empty(inCombat);
+        Assert.Empty(events);
+    }
+
+    /// <summary>A player seen leaving arrives under the presence family (05 00 10), not 08 11, and is
+    /// read there.</summary>
+    [Fact]
+    public void ThePresenceCodedFlee_IsRead()
+    {
+        var (t, _, events) = NewTracker();
+        var now = DateTime.UtcNow;
+        t.Observe(Line("You attack Zed, using the axe0 as a weapon."), now);
+        Assert.True(t.InCombat);
+
+        t.Observe(PlayerLine("Zed has fled by going north.", LineKind.Normal, new C1Code(5, 0)), now.AddSeconds(1));
+        Assert.Contains(events, e => e.Kind == CombatEventKind.NpcFled);
+    }
+
+    /// <summary>Codes of families that are not combat: speech and read words (refused as player text),
+    /// a broadcast, a room short, a creature list, a presence list, another fight code, a spell result.</summary>
+    private static readonly (int Family, int Sub)[] ForeignCodes =
+        [(9, 0), (12, 6), (6, 6), (2, 1), (4, 0), (5, 0), (8, 5), (11, 0)];
+
+    /// <summary>The sentences the game sends with no code (<c>StyledLine.HasNoCode</c>). Each is read from
+    /// a line that holds none, and refused from the same words under any code.</summary>
+    [Theory]
+    [InlineData("You are now using the falchion to fight!", CombatEventKind.WeaponEquip)]
+    [InlineData("You're using the falchion anyway...", CombatEventKind.WeaponEquip)]
+    [InlineData("The knife1 breaks to bits.", CombatEventKind.WeaponBroke)]
+    [InlineData("You cannot use the sceptre to fight now!", CombatEventKind.WeaponUnusable)]
+    [InlineData("You drop your guard as you switch from using the dagger0 to the axe0.", CombatEventKind.DroppedGuard)]
+    [InlineData("Your guard drops momentarily in your confusion.", CombatEventKind.DroppedGuard)]
+    [InlineData("The rat17 has started to use the staff0 to fight!", CombatEventKind.NpcWeaponEquip)]
+    [InlineData("Bouncy-ball dropped.", CombatEventKind.ItemDropped)]
+    [InlineData("Bouncy-ball taken.", CombatEventKind.ItemTaken)]
+    [InlineData("Glass bottle7 inserted in piano stool.", CombatEventKind.ItemStowed)]
+    [InlineData("Apricot removed from dish.", CombatEventKind.ItemRetrieved)]
+    [InlineData("The rat17 drops dead, poisoned...", CombatEventKind.NpcDied)]
+    [InlineData("The rat17 has just passed on.", CombatEventKind.NpcDied)]
+    public void ANoCodeSentence_IsReadFromALineThatHoldsNoCode_AndRefusedUnderAnyCode(string text, CombatEventKind kind)
+    {
+        var now = DateTime.UtcNow;
+
+        var (genuine, _, genuineEvents) = NewTracker();
+        genuine.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+        var before = genuineEvents.Count;
+        genuine.Observe(CombatWire.Uncoded(text), now.AddSeconds(1));
+        Assert.Contains(genuineEvents.Skip(before), e => e.Kind == kind);
+
+        foreach (var (family, sub) in ForeignCodes)
+        {
+            var (t, _, events) = NewTracker();
+            t.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+            before = events.Count;
+            t.Observe(CombatWire.Under(text, new C1Code(family, sub)), now.AddSeconds(1));
+            Assert.True(!events.Skip(before).Any(e => e.Kind == kind),
+                $"read under {family:D2} {sub:D2}: {text}");
+        }
+    }
+
+    /// <summary>A colour on a name inside the sentence (99 family) is decoration: the line is still one
+    /// that holds no code. A real code beside it is not.</summary>
+    [Fact]
+    public void AColourOnAName_DoesNotMakeANoCodeSentenceCoded()
+    {
+        var now = DateTime.UtcNow;
+        const string text = "Bottle52 removed from candystriped party bag3.";
+
+        var (t, _, events) = NewTracker();
+        t.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+        t.Observe(CombatWire.Under(text, new C1Code(99, 9), new C1Code(99, 11)), now.AddSeconds(1));
+        Assert.Contains(events, e => e.Kind == CombatEventKind.ItemRetrieved);
+
+        var (u, _, uEvents) = NewTracker();
+        u.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+        u.Observe(CombatWire.Under(text, new C1Code(6, 6), new C1Code(99, 9)), now.AddSeconds(1));
+        Assert.DoesNotContain(uEvents, e => e.Kind == CombatEventKind.ItemRetrieved);
+    }
+
+    /// <summary>The sentences the game sends under one code. Each is read under that code and refused
+    /// with no code, under a code of another family, and under another code of its own family.</summary>
+    [Theory]
+    [InlineData("You can fight it no longer.", 8, 12, 5, CombatEventKind.FightEndOther)]
+    [InlineData("You offer to withdraw from your fight with the rat17.", 8, 7, 5, CombatEventKind.WithdrawOffer)]
+    [InlineData("The rat17 offers to withdraw from your fight if you do likewise.", 8, 7, 5, CombatEventKind.NpcWithdrawOffer)]
+    [InlineData("You withdraw from your fight with the rat17, and it does too.", 8, 10, 5, CombatEventKind.Withdrawn)]
+    [InlineData("You feel your life concluding...", 8, 9, 5, CombatEventKind.LifeConcluding)]
+    [InlineData("The rat17 looks fit.", 12, 0, 1, CombatEventKind.NpcHealth)]
+    public void ACodedSentence_IsRefusedWithoutItsCode(
+        string text, int family, int sub, int otherSub, CombatEventKind kind)
+    {
+        var now = DateTime.UtcNow;
+
+        bool Read(StyledLine line)
+        {
+            var (t, _, events) = NewTracker();
+            t.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+            var before = events.Count;
+            t.Observe(line, now.AddSeconds(1));
+            return events.Skip(before).Any(e => e.Kind == kind);
+        }
+
+        Assert.True(Read(CombatWire.Under(text, new C1Code(family, sub))), "not read under its own code");
+        Assert.False(Read(CombatWire.Uncoded(text)), "read with no code");
+        Assert.False(Read(CombatWire.Under(text, new C1Code(6, 6))), "read under a foreign family");
+        Assert.False(Read(CombatWire.Under(text, new C1Code(family, otherSub))), "read under another code of its family");
+    }
+
+    /// <summary>"X fades from view." and "X has become invisible!" arrive under the creatures family
+    /// (04), the presence family (05) or a spell start (11 00); under no code or any other they are not
+    /// read.</summary>
+    [Theory]
+    [InlineData("The rat17 fades from view.", 4, 0, true)]
+    [InlineData("The rat17 fades from view.", 5, 0, true)]
+    [InlineData("The rat17 has become invisible!", 11, 0, true)]
+    [InlineData("The rat17 fades from view.", 6, 6, false)]
+    [InlineData("The rat17 fades from view.", 8, 3, false)]
+    [InlineData("The rat17 has become invisible!", 11, 1, false)]
+    public void AFadeSentence_IsReadOnlyUnderTheCodesThatCarryIt(string text, int family, int sub, bool read)
+    {
+        var now = DateTime.UtcNow;
+        var (t, _, events) = NewTracker();
+        t.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+
+        t.Observe(CombatWire.Under(text, new C1Code(family, sub)), now.AddSeconds(1));
+
+        Assert.Equal(read, events.Any(e => e.Kind == CombatEventKind.NpcTurnedInvisible));
+    }
+
+    [Fact]
+    public void AFadeSentenceWithNoCode_IsNotRead()
+    {
+        var now = DateTime.UtcNow;
+        var (t, _, events) = NewTracker();
+        t.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+
+        t.Observe(CombatWire.Uncoded("The rat17 fades from view."), now.AddSeconds(1));
+
+        Assert.DoesNotContain(events, e => e.Kind == CombatEventKind.NpcTurnedInvisible);
+    }
+
+    [Fact]
+    public void ASpokenKillLine_DoesNotCloseARealFight()
+    {
+        var (t, _, events) = NewTracker();
+        var now = DateTime.UtcNow;
+        t.Observe(Line("You attack the rat17, using the axe0 as a weapon."), now);
+        Assert.True(t.InCombat);
+        var before = events.Count;
+
+        t.Observe(PlayerLine("You have killed the rat17.", LineKind.Chat), now.AddSeconds(1));
+        t.Observe(PlayerLine("You have fled by going north.", LineKind.Chat), now.AddSeconds(2));
+        t.Observe(PlayerLine("The rat17 has killed you.", LineKind.Chat), now.AddSeconds(3));
+
+        Assert.True(t.InCombat);
+        Assert.Equal(before, events.Count);
     }
 }

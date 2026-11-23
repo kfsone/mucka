@@ -2,13 +2,13 @@ namespace MudSharp.Protocol;
 
 /// <summary>
 /// Handles IAC telnet option negotiation for the MUD2 protocol.
-/// Derived from MudCPP, see also Clio telnet.l (lines 206-275).
+/// Derived from MudCPP, see also the {IAC}{DO}., {IAC}{WILL}., {IAC}{WONT}. and {IAC}{SB} rules of Clio telnet.l.
 /// </summary>
 internal sealed class TelnetNegotiator
 {
     private readonly Action<byte[]> _send;
 
-    // One-shot guards (cf Clio's telnet.l lines 210-219)
+    // One-shot guards (cf the to.terminal_type and to.naws guards of Clio telnet.l)
     private bool _ttypeSent;
     private volatile bool _nawsSent;
     private bool _newEnvironSent;
@@ -67,6 +67,7 @@ internal sealed class TelnetNegotiator
         _ttypeSent      = false;
         _nawsSent       = false;
         _newEnvironSent = false;
+        _sbOverflowed   = false;
         // _nawsCols / _nawsRows intentionally preserved - configured size survives reconnect.
         // LoginUser intentionally preserved - caller re-sets it only on profile change.
     }
@@ -158,46 +159,46 @@ internal sealed class TelnetNegotiator
         switch (opt)
         {
             case OPT_ECHO:
-                // Clio telnet.l line 248-249: silently ignore WILL ECHO (break - no response)
+                // Clio telnet.l, case 1 of its {IAC}{WILL}. rule: silently ignore WILL ECHO (break - no response)
                 break;
 
             case OPT_SGA:
-                // Suppress Go-Ahead - Clio telnet.l line 250-254
+                // Suppress Go-Ahead - Clio telnet.l, case 3 of its {IAC}{WILL}. rule
                 Send(IAC, DO, OPT_SGA);
                 break;
 
             default:
-                // Refuse all other offers - Clio telnet.l line 259-261
+                // Refuse all other offers - the rest of Clio telnet.l's {IAC}{WILL}. rule
                 Send(IAC, DONT, opt);
                 break;
         }
         return ParserState.Normal;
     }
 
-    /// <summary>Server said WONT do something - silently ignore (Clio telnet.l line 265-267).</summary>
+    /// <summary>Server said WONT do something - silently ignore (Clio telnet.l, its {IAC}{WONT}. rule).</summary>
     private static ParserState HandleWont(byte _) => ParserState.Normal;
 
     // -- Subnegotiation accumulation -------------------------------------------
 
     private const int IacSbMaxBufBytes = 1024;
 
-    private static ParserState HandleSbStart(byte b, List<byte> sbBuf)
+    // The subnegotiation being read has outgrown IacSbMaxBufBytes: what is left of it is dropped up to
+    // its IAC SE, and it is not acted on.
+    private bool _sbOverflowed;
+
+    private ParserState HandleSbStart(byte b, List<byte> sbBuf)
     {
+        _sbOverflowed = false;
         sbBuf.Clear();
         sbBuf.Add(b);
         return ParserState.IacSbData;
     }
 
-    private static ParserState HandleSbData(byte b, List<byte> sbBuf)
+    private ParserState HandleSbData(byte b, List<byte> sbBuf)
     {
         if (b == IAC)
             return ParserState.IacSbIac;
-        sbBuf.Add(b);
-        if (sbBuf.Count > IacSbMaxBufBytes)
-        {
-            sbBuf.Clear();
-            return ParserState.Normal;
-        }
+        AppendSbByte(b, sbBuf);
         return ParserState.IacSbData;
     }
 
@@ -205,16 +206,30 @@ internal sealed class TelnetNegotiator
     {
         if (b == SE)
         {
-            HandleSubnegotiation(sbBuf);
+            if (!_sbOverflowed)
+                HandleSubnegotiation(sbBuf);
+            _sbOverflowed = false;
             sbBuf.Clear();
             return ParserState.Normal;
         }
         if (b == IAC)
         {
-            sbBuf.Add(IAC);
+            AppendSbByte(IAC, sbBuf);
             return ParserState.IacSbData;
         }
         return ParserState.Normal;
+    }
+
+    private void AppendSbByte(byte b, List<byte> sbBuf)
+    {
+        if (_sbOverflowed)
+            return;
+        sbBuf.Add(b);
+        if (sbBuf.Count > IacSbMaxBufBytes)
+        {
+            sbBuf.Clear();
+            _sbOverflowed = true;
+        }
     }
 
     // -- Subnegotiation dispatch -----------------------------------------------

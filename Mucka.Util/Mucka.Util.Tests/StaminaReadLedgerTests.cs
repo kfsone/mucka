@@ -1,3 +1,4 @@
+using MudSharp.Tests.Fixtures;
 using Microsoft.Data.Sqlite;
 using MudSharp.Combat;
 using MudSharp.Models;
@@ -30,7 +31,7 @@ public sealed class StaminaReadLedgerTests : IDisposable
 
     private string DbPath => Path.Combine(_directory, MuckaDb.DefaultFileName);
 
-    private static StyledLine Line(string text) => new([new StyledSpan(text, TextStyle.Default)]);
+    private static StyledLine Line(string text) => CombatWire.Line(text);
 
     private sealed class Session : IDisposable
     {

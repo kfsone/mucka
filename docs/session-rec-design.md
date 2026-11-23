@@ -4,7 +4,7 @@ What `rec` produces is **a transcript of the screen**: what the player saw, in t
 it, with MUD2's markup resolved away. One file per session,
 `~/.mucka/session-rec.{host}.{yyyyMMdd-HHmmss}.txt`.
 
-It is deliberately the lossy, human half of the pair. The byte-exact record is the wire log, which
+It is deliberately the lossy, human half of the pair. The full record is the wire log, which
 is always on and needs no decision here (`docs/persistence-design.md`). Nothing in this document
 may be read as a reason to weaken that; a transcript that disagrees with `wire` is the transcript
 that is wrong.

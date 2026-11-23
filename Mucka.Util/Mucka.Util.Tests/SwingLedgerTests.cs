@@ -1,3 +1,4 @@
+using MudSharp.Tests.Fixtures;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 using MudSharp.Combat;
@@ -36,7 +37,7 @@ public sealed class SwingLedgerTests : IDisposable
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
     }
 
-    private static StyledLine Line(string text) => new([new StyledSpan(text, TextStyle.Default)]);
+    private static StyledLine Line(string text) => CombatWire.Line(text);
 
     /// <summary>A tracker feeding a ledger, wired exactly as MuckaConnection wires them. Stats are
     /// injected by hand because the "(cur/max)" scan that fires StatsUpdated lives in

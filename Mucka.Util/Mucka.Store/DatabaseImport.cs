@@ -145,7 +145,7 @@ public static class DatabaseImport
     private static void Quiesce(string databasePath)
     {
         using var connection = OpenPlain(databasePath);
-        Execute(connection, "PRAGMA busy_timeout=5000;");
+        MuckaDb.SetBusyTimeout(connection);
         Execute(connection, "PRAGMA wal_checkpoint(TRUNCATE);");
         if (!string.Equals(Scalar(connection, "PRAGMA journal_mode=DELETE;"), "delete", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("could not take the database out of WAL mode");

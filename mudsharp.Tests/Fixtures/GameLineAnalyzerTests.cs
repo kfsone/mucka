@@ -157,9 +157,38 @@ public class GameLineAnalyzerTests
     {
         // "score:  N,NNN points ..." -- strips commas
         var h = new ParserHarness();
+        h.Feed(0xA7, 0x9D, 0xFF, 0xFF);   // 12 02 SCORE information: the frame every score sheet prints in
         h.Feed("score:  1,785 points    this game: 500\n");
         Assert.Single(h.Stats);
         Assert.Equal(1785, h.Stats[0].Score);
+    }
+
+    /// <summary>A "score:" line outside the SCORE information frame is somebody's text: the words of
+    /// a note or a label (12 06), or anything else a player can have printed. It sets no score, no
+    /// this-game figure and no value.</summary>
+    [Theory]
+    [InlineData(0xA7, 0xA1)]   // 12 06 Read/written words
+    [InlineData(0xA7, 0x9C)]   // 12 01 Wiz information
+    [InlineData(0xA4, 0x9D)]   // 09 02 Said message
+    public void ScoreLine_OutsideTheScoreSheetFrame_SetsNothing(byte lead, byte sub)
+    {
+        var h = new ParserHarness();
+        h.Feed(0x9D, 0x9C, 0xFF, 0xFF);   // game mode
+        h.Feed("Cellar.\n");
+        h.ClearCounters();
+        h.Feed(lead, sub, 0xFF, 0xFF);
+        h.Feed("score:  999,999 points   this game:  5 points   value:  777 points\n");
+        h.Feed(0xFF, 0xFF);
+
+        Assert.DoesNotContain(h.Stats, s => s.Score is not null || s.ScoreThisGame is not null || s.PlayerValue is not null);
+    }
+
+    [Fact]
+    public void ScoreLine_WithNoFrameAtAll_SetsNothing()
+    {
+        var h = new ParserHarness();
+        h.Feed("score:  999,999 points   this game:  5 points   value:  777 points\n");
+        Assert.Empty(h.Stats);
     }
 
     [Fact]
@@ -176,12 +205,49 @@ public class GameLineAnalyzerTests
     /// <summary>The same line with no code around the total sets the flag and no score: the code is
     /// the score's only source, and every save line in the wire table carries it.</summary>
     [Fact]
-    public void PersonaSaved_WithoutTheCode_SetsNoScore()
+    public void PersonaSaved_WithoutTheCode_SetsNoScore_AndRaisesNoScoreSaved()
     {
         var h = new ParserHarness();
         h.Feed("(Persona saved on +500 = 2,500).\n");
         Assert.True(Assert.Single(h.Stats).PersonaSaved);
         Assert.Null(h.Stats[0].Score);
+        Assert.Empty(h.ScoreSaves);
+    }
+
+    /// <summary>A note, label or scroll a player wrote can read exactly like a save line, and its
+    /// words arrive in the 12 06 frame without the C89 score code. Neither the stat path nor the
+    /// score event may take it. Both the uncoded and the player-authored form are fed; the coded
+    /// real line after them still lands, so the gate is not simply closed.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ForgedSaveLine_RaisesNoScoreSaved_AndTheRealOneStillDoes(bool inNote)
+    {
+        var h = new ParserHarness();
+        h.Feed(0x9D, 0x9C, 0xFF, 0xFF);   // game mode
+        h.Feed("Cellar.\n");
+        h.ClearCounters();
+
+        if (inNote) h.Feed(0xA7, 0xA1, 0xFF, 0xFF);                 // 12 06 Read/written words
+        h.Feed("(Persona saved on +99999 = 999,999).\n");
+        if (inNote) h.Feed(0xFF, 0xFF);
+        Assert.Empty(h.ScoreSaves);
+        Assert.DoesNotContain(h.Stats, s => s.Score == 999_999);
+
+        h.Feed("(Persona saved on +5 = " + StatCodes.Score("1,234") + ").\n");
+        var real = Assert.Single(h.ScoreSaves);
+        Assert.Equal(5, real.Delta);
+        Assert.Equal(1234, real.Total);
+    }
+
+    /// <summary>The total is the C89 reading. A forged prose total beside a real code cannot disagree
+    /// with it, but the event carries the code's.</summary>
+    [Fact]
+    public void ScoreSaved_TakesItsTotalFromTheCode()
+    {
+        var h = new ParserHarness();
+        h.Feed("(Persona saved on +5 = " + StatCodes.Score("1,234") + ").\n");
+        Assert.Equal(1234, Assert.Single(h.ScoreSaves).Total);
     }
 
     /// <summary>
@@ -220,7 +286,7 @@ public class GameLineAnalyzerTests
     public void PersonaSaved_WithNoDelta_ReportsNullRatherThanZero()
     {
         var h = new ParserHarness();
-        h.Feed("(Persona saved on 45,691).\n");
+        h.Feed("(Persona saved on " + StatCodes.Score("45,691") + ").\n");
 
         var save = Assert.Single(h.ScoreSaves);
         Assert.Null(save.Delta);

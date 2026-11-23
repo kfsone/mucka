@@ -1,3 +1,4 @@
+using MudSharp.Tests.Fixtures;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 using MudSharp.Combat;
@@ -37,7 +38,7 @@ public sealed class StoreJoinTests : IDisposable
 
     private string DbPath => Path.Combine(_directory, MuckaDb.DefaultFileName);
 
-    private static StyledLine Line(string text) => new([new StyledSpan(text, TextStyle.Default)]);
+    private static StyledLine Line(string text) => CombatWire.Line(text);
 
     /// <summary>Plays one encounter through all three writers against one store, then closes the
     /// store so everything queued is committed.</summary>

@@ -20,10 +20,9 @@ namespace MudSharp.Tests.Fixtures;
 public class SchemaDdlLivesInMigrationsOnlyTests
 {
     /// <summary>What counts as changing the SHAPE of the database. DML is absent on purpose - writers
-    /// exist to insert and update rows, and sweeping for DELETE would flag every one of them. Row
-    /// destruction is guarded by where it is allowed to live instead: it happens in a numbered
-    /// script, bounded by a frozen literal instant, which <c>0004_prune_unattributable.sql</c> is the
-    /// one instance of and states its own cost in full.</summary>
+    /// exist to insert and update rows, and sweeping for DELETE would flag every one of them. No
+    /// migration deletes rows (<c>NoMigrationDeletesRowsTests</c>): pruning a player's data is a local
+    /// action on the operator's own file, never something shipped to a file nobody can see.</summary>
     private static readonly string[] DdlTokens =
     [
         "CREATE TABLE", "CREATE INDEX", "CREATE VIEW", "CREATE TRIGGER",
@@ -48,6 +47,8 @@ public class SchemaDdlLivesInMigrationsOnlyTests
         // Drops 0010's tables to build a file the launch has not upgraded yet.
         Path.Combine("Mucka.Util", "Mucka.Util.Tests", "SessionHistoryTests.cs"),
         Path.Combine("Mucka.Util", "Mucka.Util.Tests", "MigrationScriptsAreFrozenTests.cs"),
+        // Names DROP TABLE and friends in the sample scripts its gate is tested against.
+        Path.Combine("Mucka.Util", "Mucka.Util.Tests", "NoMigrationDeletesRowsTests.cs"),
         Path.Combine("mudsharp.Tests", "Fixtures", "SchemaDdlLivesInMigrationsOnlyTests.cs"),
     };
 

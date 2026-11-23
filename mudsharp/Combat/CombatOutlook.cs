@@ -90,13 +90,18 @@ public sealed record CombatOutlook(
             || stamina <= 0)
             return Unknown;
 
+        // The player has already dealt the whole pool and the opponent is still standing, so the pool
+        // is wrong for this individual. Projecting from it would read zero seconds to kill and call
+        // the fight won; NpcRemainingStamina.Compute discards the same contradiction as unknown.
+        if (damageDealt >= pool)
+            return Unknown;
+
         // Rates over wall-clock, deliberately - see the class remarks on the silent pass tick.
         var outgoingRate = damageDealt / elapsedSeconds;
         if (outgoingRate <= 0)
             return Unknown;
 
-        var remainingPool = Math.Max(pool - damageDealt, 0);
-        var secondsToKill = remainingPool / outgoingRate;
+        var secondsToKill = (pool - damageDealt) / outgoingRate;
 
         // Nothing has hit the player yet: there is no incoming rate to extrapolate, and inventing one
         // (or reporting an infinite time-to-die as "winning") would overstate what is known. The pass

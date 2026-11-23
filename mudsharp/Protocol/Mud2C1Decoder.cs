@@ -139,8 +139,21 @@ internal sealed class Mud2C1Decoder
     private void Apply(int fg, int bg = BLACK, C1Scope opens = C1Scope.None)
         => Apply(Style(fg, bg), opens);
 
+    // The deepest the colour stack grows, and the most colour catches kept. A stream that pushes
+    // without popping would otherwise grow both without end.
+    private const int ColorStackMaxDepth = 256;
+    private const int CatchDepthMax = 64;
+
     private void Apply(TextStyle s, C1Scope opens = C1Scope.None)
     {
+        // At the limit the stack is dropped whole, as C00's init_stack does, and the scopes its
+        // frames held end with it.
+        if (_colorStack.Count >= ColorStackMaxDepth)
+        {
+            _colorStack.Clear();
+            _catchDepths.Clear();
+            SettleScopes();
+        }
         // The FIRST frame to open a scope owns it: a nested re-send of the same code (e.g. the
         // inner C09 around a quoted word inside a speaker message) must not re-anchor the scope
         // to the inner frame, or it would end at the inner pop - one level too early.
@@ -339,6 +352,11 @@ internal sealed class Mud2C1Decoder
         // False alarm: the first 0xFF was payload, keep accumulating
         buf.Add(0xFF);
         buf.Add(b);
+        if (buf.Count > C1BufMaxBytes)
+        {
+            buf.Clear();
+            return ParserState.Normal;
+        }
         return ParserState.C1Data;
     }
 
@@ -451,6 +469,10 @@ internal sealed class Mud2C1Decoder
         return count;
     }
 
+    // The most bytes of a player name (a WHO-list entry, a presence name) that are captured. What is
+    // displayed is not cut.
+    private const int PlayerNameMaxBytes = 128;
+
     // -- FEW player-name data state (after WHO-list color code + C255) --------
 
     private ParserState OnFewPlayerData(byte b, List<byte> buf)
@@ -462,7 +484,8 @@ internal sealed class Mud2C1Decoder
             // of the visible output and must be displayed as well as captured.
             if (!_parser.InFewResponseContext)
                 _parser.EmitChar((char)b);
-            buf.Add(b);
+            if (buf.Count < PlayerNameMaxBytes)
+                buf.Add(b);
             return ParserState.FewPlayerData;
         }
         // A C1 colour sequence inside the name (e.g. the C90 catch + per-letter C99
@@ -501,7 +524,8 @@ internal sealed class Mud2C1Decoder
         if (b >= 0x20 && b < 0x7F)
         {
             _parser.EmitChar((char)b);
-            buf.Add(b);
+            if (buf.Count < PlayerNameMaxBytes)
+                buf.Add(b);
             return ParserState.PresenceNameData;
         }
         // An embedded C1 colour sequence (e.g. a rainbow wiz name): abandon the
@@ -534,7 +558,8 @@ internal sealed class Mud2C1Decoder
         if (b >= 0x20 && b < 0x7F)
         {
             _parser.EmitChar((char)b);   // keep the message on screen
-            buf.Add(b);
+            if (buf.Count < StatusPhraseMaxBytes)
+                buf.Add(b);
             return ParserState.StatusPhraseData;
         }
         // The server wraps the phrase at the terminal width inside the bracket. Captured at 44
@@ -1363,10 +1388,10 @@ internal sealed class Mud2C1Decoder
             // The split is MUD-FECodes.txt's handleCode: "if((paramCount==1) || (param[1]==0))
             // { // catch" and everything else is the throw. Neither has a matching 255 pop.
             case 0xF5:
-                if (b0 == 0x9B)
-                    _catchDepths.Push(_colorStack.Count);
-                else
+                if (b0 != 0x9B)
                     ThrowToCatch();
+                else if (_catchDepths.Count < CatchDepthMax)
+                    _catchDepths.Push(_colorStack.Count);
                 return ParserState.Normal;
 
             // -- C94 (0xF9): snoop starts -> WHITE/BLACK -----------------------
@@ -1520,7 +1545,9 @@ internal sealed class Mud2C1Decoder
         int? mdex  = int.TryParse(fields[5],  out int _mdex)  ? _mdex  : null;
         int? mag   = int.TryParse(fields[6],  out int _mag)   ? _mag   : null;
         int? mmag  = int.TryParse(fields[7],  out int _mmag)  ? _mmag  : null;
-        _ = long.TryParse(fields[8], out long score);
+        // A malformed score is null like every other numeric field, and MergeStats keeps the last real one.
+        long? score = long.TryParse(fields[8], System.Globalization.NumberStyles.AllowLeadingSign,
+            System.Globalization.CultureInfo.InvariantCulture, out long _score) ? _score : null;
         bool blind    = fields[9]  == "Y";
         bool deaf     = fields[10] == "Y";
         bool crippled = fields[11] == "Y";
@@ -1531,11 +1558,12 @@ internal sealed class Mud2C1Decoder
 
         if (score > int.MaxValue || score < int.MinValue)
             Debug.WriteLine($"[Mud2C1Decoder] FES score {score} exceeds int32 range; clamping to {(score > int.MaxValue ? int.MaxValue : int.MinValue)}");
+        int? clampedScore = score is long s ? (int)Math.Clamp(s, int.MinValue, int.MaxValue) : null;
 
         var snapshot = new GameStatsSnapshot(
             Stamina:      sta,
             MaxStamina:   msta,
-            Score:        (int)Math.Clamp(score, int.MinValue, int.MaxValue),
+            Score:        clampedScore,
             Strength:     str,
             MaxStrength:  mstr,
             Dexterity:    dex,

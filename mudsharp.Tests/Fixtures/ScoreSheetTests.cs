@@ -23,6 +23,9 @@ public class ScoreSheetTests : IDisposable
     // C02+C01 game-mode prompt variant - the post-character-select entry trigger.
     private static readonly byte[] GameModeEntry = [0x9D, 0x9C, 0xFF, 0xFF];
 
+    // 12 02 SCORE information (mud2_FE4.txt): the score sheet's score line is read only inside it.
+    private static readonly byte[] ScoreInformation = [0xA7, 0x9D, 0xFF, 0xFF];
+
     // -- The three captures, verbatim --------------------------------------------
     private const string Sheet1 = """
         *sc
@@ -94,7 +97,7 @@ public class ScoreSheetTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    /// <summary>Feed a sheet as the server sends it (CRLF-terminated lines) and return the merged
+    /// <summary>Feed a sheet as the server sends it (each line ending CR NUL CR LF) and return the merged
     /// character sheet the client now holds. The captures above are the decoded text; on the wire
     /// both stamina figures are bracketed in their C89 codes (every sheet in the wire table), and
     /// those codes are the only source the client reads them from, so the brackets go back in.</summary>
@@ -106,8 +109,10 @@ public class ScoreSheetTests : IDisposable
             m => m.Groups[1].Value + StatCodes.Stamina(m.Groups[2].Value)
                + m.Groups[3].Value + StatCodes.MaxStamina(m.Groups[4].Value),
             System.Text.RegularExpressions.RegexOptions.Multiline);
-        var wire = coded.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n";
+        var wire = coded.Replace("\r\n", "\n").Replace("\n", CombatWire.ServerEol) + CombatWire.ServerEol;
+        _session.Feed(ScoreInformation);   // 12 02: the frame the whole sheet is in on the wire
         _session.Feed(Encoding.Latin1.GetBytes(wire));
+        _session.Feed([0xFF, 0xFF]);
         return _session.CurrentStats;
     }
 

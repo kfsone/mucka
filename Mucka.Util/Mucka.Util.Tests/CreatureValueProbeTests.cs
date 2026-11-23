@@ -61,7 +61,7 @@ public class CreatureValueProbeTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private void Feed(string ascii) => _session.Feed(Encoding.Latin1.GetBytes(ascii));
+    private void Feed(string ascii) => _session.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames(ascii)));
     private void Prompt() => _session.Feed(PromptBytes);
 
     private List<string> Sent()
@@ -331,7 +331,7 @@ public class CreatureValueProbeTests : IDisposable
 
         session.Feed(GameModeEntry);
         session.QueueValueProbe("Polly");
-        session.Feed(Encoding.Latin1.GetBytes("You attack the rat21, using the axe0 as a weapon.\r\n"));
+        session.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames("You attack the rat21, using the axe0 as a weapon.\r\n")));
 
         bool SentContains(string needle) { lock (gate) return sent.Any(o => o.Contains(needle)); }
 
@@ -388,7 +388,7 @@ public class CreatureValueProbeTests : IDisposable
 
         session.Feed(GameModeEntry);
         session.QueueValueProbe("Ram");
-        session.Feed(Encoding.Latin1.GetBytes("You attack the ram2, using the axe0 as a weapon.\r\n"));
+        session.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames("You attack the ram2, using the axe0 as a weapon.\r\n")));
 
         bool SentContains(string needle) { lock (gate) return sent.Any(o => o.Contains(needle)); }
         Assert.True(Settled(clock, () => SentContains("value Ram")));
@@ -489,12 +489,12 @@ public class CreatureValueProbeTests : IDisposable
         List<string> Sent() { lock (gate) return sent.ToList(); }
 
         session.Feed(GameModeEntry);
-        session.Feed(Encoding.Latin1.GetBytes("You attack the zombie4, using the axe0 as a weapon.\r\n"));
+        session.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames("You attack the zombie4, using the axe0 as a weapon.\r\n")));
         Assert.True(Settled(clock, () => Sent().Any(o => o.Contains("value zombie4"))));
 
         // Nothing ever answers it - no echo, no reply. A second creature joins and must eventually
         // get its own probe once the backstop gives up on the first.
-        session.Feed(Encoding.Latin1.GetBytes("The zombie5 is snarling at you hungrily.\r\n"));
+        session.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames("The zombie5 is snarling at you hungrily.\r\n")));
 
         Assert.True(Settled(clock, () => Sent().Any(o => o.Contains("value zombie5")), TimeSpan.FromSeconds(3)));
     }
@@ -583,12 +583,12 @@ public class CreatureValueProbeTests : IDisposable
         using var s = NewSlowDebounceSession(outgoing, gate, clock);
 
         s.Feed(GameModeEntry);
-        s.Feed(Encoding.Latin1.GetBytes("You attack the thief, using the axe0 as a weapon.\r\n"));
+        s.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames("You attack the thief, using the axe0 as a weapon.\r\n")));
         Assert.True(s.InCombat);
         lock (gate) outgoing.Clear();
 
         // Killed, well inside the 400 ms debounce - the probe for "thief" is queued, not yet sent.
-        s.Feed(Encoding.Latin1.GetBytes("The thief has killed you.\r\n"));
+        s.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames("The thief has killed you.\r\n")));
         Assert.False(s.InCombat);
         // The exact window that made this reachable: combat is over, the shell is next, and the
         // parser still believes it is in game mode.
@@ -609,8 +609,8 @@ public class CreatureValueProbeTests : IDisposable
         using var s = NewSlowDebounceSession(outgoing, gate, clock);
 
         s.Feed(GameModeEntry);
-        s.Feed(Encoding.Latin1.GetBytes("You attack the thief, using the axe0 as a weapon.\r\n"));
-        s.Feed(Encoding.Latin1.GetBytes("You have killed the thief.\r\n"));
+        s.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames("You attack the thief, using the axe0 as a weapon.\r\n")));
+        s.Feed(Encoding.Latin1.GetBytes(CombatWire.Frames("You have killed the thief.\r\n")));
         Assert.False(s.InCombat);
         lock (gate) outgoing.Clear();
 

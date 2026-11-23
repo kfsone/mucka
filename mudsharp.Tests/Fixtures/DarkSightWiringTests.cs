@@ -44,7 +44,7 @@ public sealed class DarkSightWiringTests : IDisposable
     private static byte[] RoomShort(string name)
         => [.. GameModeEntry, .. Encoding.Latin1.GetBytes(name + "\r\n")];
 
-    private static byte[] Text(string line) => Encoding.Latin1.GetBytes(line + "\r\n");
+    private static byte[] Text(string line) => Encoding.Latin1.GetBytes(CombatWire.Frame(line) + CombatWire.ServerEol);
 
     private readonly MudSession _session = new(new MudSessionOptions
     {
@@ -103,6 +103,20 @@ public sealed class DarkSightWiringTests : IDisposable
         Assert.Equal(["thief"], Parked());
         Assert.True(GroupCannotSee());
         Assert.Equal("(sight lost: too dark to see)", LastSightRawText());
+    }
+
+    /// <summary>The server echoes a typed command with a bare CR LF, so typing the sentence is not the
+    /// game saying it.</summary>
+    [Theory]
+    [InlineData("It's too dark to see now.")]
+    [InlineData("You move in the darkness...")]
+    public void AnEchoOfADarknessLine_DoesNotBlindThePlayer(string sentence)
+    {
+        _session.Feed(Text("You attack the thief."));
+
+        _session.Feed(Encoding.Latin1.GetBytes(sentence + "\r\n"));
+
+        Assert.False(_session.Combat.CannotSee);
     }
 
     [Fact]

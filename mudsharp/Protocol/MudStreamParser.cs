@@ -478,10 +478,10 @@ public sealed class MudStreamParser
         if (char.IsWhiteSpace(ch))
         {
             if (_creatureText.Length > 0 && _creatureText[^1] != ' ')
-                _creatureText.Append(' ');
+                AppendCapped(_creatureText, ' ');
             return;
         }
-        _creatureText.Append(ch);
+        AppendCapped(_creatureText, ch);
     }
 
     private void FlushCreatureText()
@@ -794,6 +794,9 @@ public sealed class MudStreamParser
         _c1Buf.Clear();
         _spans.Clear();
         _text.Clear();
+        _lineChars = 0;
+        _lastChar = '\n';
+        _charBeforeLast = '\n';
         _pendingReprocess = null;
         // BEFORE PromptAllowed is re-armed for the next connection: the helper reads it to decide
         // whether a frame was open. ExitGameMode above has usually closed it already; this catches a
@@ -826,6 +829,12 @@ public sealed class MudStreamParser
 
     internal void EmitChar(char ch)
     {
+        // A bare CR LF is one whose CR is not preceded by another CR or a NUL. Observed: the server ends
+        // most of its lines CR NUL CR LF (telnet) or CR CR LF, echoes a typed command with a bare CR LF,
+        // and sends some of its own text that way (terminal-width notices, mail notice, banner and menu).
+        var bareCrLf = ch == '\n' && _lastChar == '\r' && _charBeforeLast is not ('\r' or '\0');
+        _charBeforeLast = _lastChar;
+        _lastChar = ch;
         if (ch == '\n')
         {
             // Whether the C09 chat scope was open when THIS line started (set at the previous
@@ -833,6 +842,7 @@ public sealed class MudStreamParser
             // line. Taken up front so every return path below leaves the snapshot correct.
             bool chatOpenAtLineStart = _chatOpenAtLineStart;
             _chatOpenAtLineStart = InChatContext;
+            _lineChars = 0;
             var statValues = TakeLineStatValues();
             _optionMatchLen = 0;   // the option-menu match never spans a newline
             // A colour-interrupted WHO-list name ends at its line's newline.
@@ -896,9 +906,6 @@ public sealed class MudStreamParser
                 FlushPendingLineSounds();
                 return;
             }
-            // In game mode, suppress all-asterisk lines entirely (Clio: prompt_allowed / preamble
-            // suppression - telnet.l:438-444). These are MUD2 prompt-preamble separator lines.
-            bool isAsteriskPreamble = _inGameMode && SpansAreAllAsterisks();
             // Chat if a C09 code was seen on this line (_pendingKind), OR any of the line's text
             // was emitted inside the C09 scope (_chatTextOnLine - covers the message's LAST
             // wrapped row, whose closing pop precedes its newline), OR the scope is still open at
@@ -909,7 +916,8 @@ public sealed class MudStreamParser
             var lineKind = (_pendingKind == LineKind.Chat || _chatTextOnLine || InChatContext)
                 ? LineKind.Chat : _pendingKind;
             var line = new StyledLine(_spans.ToArray(), isPartial: false, kind: lineKind,
-                continuesChat: lineKind == LineKind.Chat && chatOpenAtLineStart, codes: TakeLineCodes());
+                continuesChat: lineKind == LineKind.Chat && chatOpenAtLineStart, codes: TakeLineCodes(),
+                isEcho: bareCrLf);
             var tellAlertRequested = _pendingTellSound;
             var plainTextLine = _plainTextOnLine;
             _spans.Clear();
@@ -922,7 +930,6 @@ public sealed class MudStreamParser
             // the ROOM, and hearing your own wave/yodel back is noise. All other lines play
             // their queued sounds now.
             FlushPendingLineSounds(suppress: _inGameMode && ChatColorizer.IsOkActEcho(line.PlainText));
-            if (isAsteriskPreamble) return;
             // Every tell you send, directed or not, echoes as: You tell your listeners "...". It
             // rides the tell channel (C09+C03) but is your own output - no tell alert and no
             // sender, which are for tells directed AT you. Its verb is decorated like every tell's.
@@ -933,12 +940,17 @@ public sealed class MudStreamParser
                 line = DecorateTellLine(line, out var tellSender);
                 if (tellSender is not null && !ownListenersSend) TellReceived?.Invoke(tellSender);
             }
-            // Speech never feeds a stat or a scoring event. Every pattern below matches prose, and a
-            // player can say any prose - "(Persona saved on +999 = 999)." included - and a wrapped
-            // row of a long message starts at column 0, so no anchor keeps speech out. The C89
-            // readings are exempt: they come from a code, and no player can type one.
-            bool speech = lineKind == LineKind.Chat;
-            var stats = WithStatValues(speech ? null : GameLineAnalyzer.Analyze(line, _inGameMode), statValues);
+            // Text a player wrote (speech, emotes, the words of a note or label: StyledLine.IsPlayerAuthored)
+            // and a line that ended in a bare CR LF (StyledLine.IsEcho) feed no stat, task, score save
+            // or room entry. A line ended with a bare CR LF also feeds no sound trigger and no exit line.
+            // Every pattern below matches prose, and a player can write or type any prose -
+            // "(Persona saved on +999 = 999)." included - and a wrapped row of a long message starts at
+            // column 0, so no anchor keeps it out. The C89 readings are exempt: they come from a code,
+            // and no player can type one. Wire table, 1,165,007 lines replayed: none of the 22,432
+            // lines the analyzer reads, the 162 task lines, the 15,081 save lines, the 4,514 exit
+            // lines or the 66 sound-trigger lines ended in a bare CR LF.
+            bool refuseProse = line.IsPlayerAuthored || line.IsEcho;
+            var stats = WithStatValues(refuseProse ? null : GameLineAnalyzer.Analyze(line, _inGameMode), statValues);
             if (stats != null) StatsUpdated?.Invoke(stats);
             // Raised AFTER StatsUpdated so a consumer that reacts to the event can already see the new
             // total in the merged snapshot. Not gated on game mode: the save that lands as the world
@@ -947,11 +959,13 @@ public sealed class MudStreamParser
             // discharged by a kill prints its own payout FIRST and the kill's award second, so the
             // consumer must already know a task landed by the time the first rise reaches it. See
             // TaskCompletion for the recordings that fix that ordering.
-            if (!speech && GameLineAnalyzer.TryReadTaskCompleted(line.PlainText, out var taskCompleted))
+            if (!refuseProse && GameLineAnalyzer.TryReadTaskCompleted(line.PlainText, out var taskCompleted))
                 TaskCompleted?.Invoke(taskCompleted);
-            if (!speech && GameLineAnalyzer.TryReadScoreSave(line.PlainText, out var scoreSave))
+            // A save line is the game's only when its total came in the C89 score code.
+            if (!refuseProse && statValues?.Score is int codedTotal
+                && GameLineAnalyzer.TryReadScoreSave(line.PlainText, codedTotal, out var scoreSave))
                 ScoreSaved?.Invoke(scoreSave);
-            if (_inGameMode) { var sf = GameLineAnalyzer.CheckSoundTrigger(line); if (sf != null) EmitSound(sf); }
+            if (_inGameMode && !line.IsEcho) { var sf = GameLineAnalyzer.CheckSoundTrigger(line); if (sf != null) EmitSound(sf); }
             if (_inGameMode && tellAlertRequested && !ownListenersSend)
                 EmitSound(ChooseTellAlertSound(line.PlainText));
             if (_inGameMode)
@@ -976,7 +990,7 @@ public sealed class MudStreamParser
                 // Prefix match: the server ends this line with "!" in some contexts and
                 // "." in others (observed live: moving up into an unlit loft drew
                 // "It's too dark to see now." -- period -- with an empty FE EXITS block).
-                else if (line.PlainText.StartsWith("It's too dark to see now", StringComparison.Ordinal))
+                else if (!refuseProse && line.PlainText.StartsWith("It's too dark to see now", StringComparison.Ordinal))
                 {
                     RoomEntered?.Invoke();
                 }
@@ -985,7 +999,7 @@ public sealed class MudStreamParser
                     LongDescLineReady?.Invoke(line.PlainText);
                 // Exits: fire for "direction: Destination." lines (not within long-desc context
                 // to avoid false matches if a description happens to contain a colon).
-                else
+                else if (!line.IsEcho)
                     TryEmitExitLine(line);
             }
             _atLineStart = true;    // next line starts at column 0
@@ -1006,12 +1020,12 @@ public sealed class MudStreamParser
             // in the prompt buffer - never the display spans, never _atLineStart.
             if (_inPromptContext)
             {
-                _promptText.Append(ch);
+                AppendCapped(_promptText, ch);
                 return;
             }
             // Continue a colour-interrupted WHO-list name across its colour codes.
             if (_fewNameActive)
-                _fewName.Append(ch);
+                AppendCapped(_fewName, ch);
             // Discard characters inside a FEW response (names surface via FewPlayerReady).
             if (InFewResponseContext) return;
             // FEX and FEI items accumulate in dedicated buffers - bypasses the span machinery.
@@ -1020,12 +1034,12 @@ public sealed class MudStreamParser
             // room short arriving right after a heartbeat's FEI block or an auto-FEX block.
             if (InFexResponseContext)
             {
-                _fexLine.Append(ch);
+                AppendCapped(_fexLine, ch);
                 return;
             }
             if (InFeiResponseContext)
             {
-                _feiLine.Append(ch);
+                AppendCapped(_feiLine, ch);
                 return;
             }
             bool wasLineStart = _atLineStart;
@@ -1042,9 +1056,35 @@ public sealed class MudStreamParser
             // captured so the Here list can tell this creature from an object. One bit test per
             // printable character on a path that already does several.
             if (InCreatureTextContext) CaptureCreatureChar(ch);
-            if (InStatValueContext) _statText.Append(ch);
+            if (InStatValueContext) AppendCapped(_statText, ch);
             MatchOptionMenu(ch, wasLineStart);
+            // A line that never ends is broken here, the way its newline would have.
+            if (++_lineChars >= MaxLineChars)
+                EmitChar('\n');
         }
+    }
+
+    /// <summary>
+    /// The most characters one displayed line, or one capture buffer, takes before it is cut. Far above
+    /// any line MUD2 prints: the longest of the 1,164,738 lines the recorded runs parse into is
+    /// 1,373 characters, and neither Bartle's documents (mud2_FE4.txt, MUD-FECodes.txt) nor the
+    /// project's docs state a limit of the server's own. A hostile or broken stream otherwise grows
+    /// <c>_text</c> and its spans without end.
+    /// </summary>
+    internal const int MaxLineChars = 8192;
+
+    // Characters appended to the current line since its last break. A bound, not a measurement.
+    private int _lineChars;
+
+    // The last two characters EmitChar saw, which tell the terminator form of the line a '\n' ends. They
+    // start as '\n' so a stream that opens with CR LF reads as a bare one.
+    private char _lastChar = '\n';
+    private char _charBeforeLast = '\n';
+
+    private static void AppendCapped(StringBuilder buffer, char ch)
+    {
+        if (buffer.Length < MaxLineChars)
+            buffer.Append(ch);
     }
 
     // Advance the streaming match of the option-menu prompt against one in-game text character,
@@ -1141,6 +1181,7 @@ public sealed class MudStreamParser
         var line = new StyledLine(_spans.ToArray(), isPartial: true, codes: TakeLineCodes());
         _roomIdFrameAtLineStart = false;
         _roomIdPrefixLen = 0;
+        _lineChars = 0;
         _spans.Clear();   // snapshot: next text accumulates fresh so the complete line only holds new content
         LineReady?.Invoke(line);
     }
@@ -1155,6 +1196,7 @@ public sealed class MudStreamParser
         _spans.Add(new StyledSpan("\f", Ansi.CurrentStyle));
         var line = new StyledLine(_spans.ToArray(), isPartial: false, codes: TakeLineCodes());
         _spans.Clear();
+        _lineChars = 0;
         LineReady?.Invoke(line);
     }
 
@@ -1410,24 +1452,6 @@ public sealed class MudStreamParser
         PromptAllowed = true;
         _atLineStart = true;
         return true;
-    }
-
-    /// <summary>
-    /// Returns true when every accumulated span contains only '*' characters and at least
-    /// one span is non-empty - i.e. the current line is the MUD2 ready-prompt re-echo.
-    /// </summary>
-    private bool SpansAreAllAsterisks()
-    {
-        bool hasContent = false;
-        foreach (var span in _spans)
-        {
-            foreach (var c in span.Text)
-            {
-                if (c != '*') return false;
-            }
-            if (span.Text.Length > 0) hasContent = true;
-        }
-        return hasContent;
     }
 
     // -- Byte dispatch ----------------------------------------------------------

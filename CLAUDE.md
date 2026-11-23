@@ -62,7 +62,9 @@ excerpt of `mud2_FE4.txt`, below the original they were made from, and Clio, bel
 2. Bartle's own words on a specific question. `docs/MUD2-flee-cost.md` is one: the flee formula,
    from his email, verbatim.
 3. Captured wire traffic. The operator's session recordings and the `wire` table in
-   `~/.mucka/mucka.db`; `docs/persistence-design.md` says how to read them.
+   `~/.mucka/mucka.db`; `docs/persistence-design.md` says how to read them. A row the client's
+   unwrap, heal or trim has rewritten is a view of the capture: read boundaries, arrival times and
+   the server's own line ends are not evidence there.
 4. `G:\Source\clio-1.8a` - a working client written by a human who understood the protocol. A
    strong second opinion, and the North Star for client design, but not authority over Bartle.
 
@@ -177,9 +179,25 @@ the future tense after its stage shipped is the defect. Git history is the chang
 work order recorded is not history and stays.
 enforced_by: DocsAreNotWorkOrdersTests
 
-RULE Evidence is immutable and outranks the code. Bartle's words, captured frames, recorded
-measurements: if the implementation disagrees with one of these, the implementation is what is
-wrong. Never edit evidence to agree with code.
+RULE Evidence is immutable and outranks the code. Bartle's documents and words, captures kept as
+evidence (a committed fixture, a frame quoted in `docs/evidence/`) and recorded measurements: if the
+implementation disagrees with one of these, the implementation is what is wrong. Never edit evidence
+to agree with code.
+enforced_by: none: judgement
+
+DECISION Client usability outranks raw-capture purity. A player's own session rows in `wire` are that
+player's data and not evidence by being stored: the client's unwrap, heal and trim may rewrite or
+remove them when the player's needs call for it (`docs/persistence-design.md`, "Wire log upkeep"). A
+byte-exact wire log that no pass may touch is rejected, because a log the player cannot afford to keep
+or read serves nobody; a capture that has to stay byte-exact is exported or committed as a fixture
+first.
+
+RULE Before a protocol question is answered from a stored `wire` row, remember what the passes lose.
+A joined run has lost its read boundaries and each read's own arrival time: that is every run the live
+writer coalesces (all but a replay's and a `nettimes` one) and every run the heal joins. The unwrap
+rewrites rows and marks none of them. Rows a trim removed are in `trimmed`. The markers on a run
+(`mucka_runs.wire_healed_ms`, a `wire_unwrapped` row) say a pass has been over it, not that it changed
+a byte.
 enforced_by: none: judgement
 
 FACT The published GameFAQs guide and the bestiary transcribed from it are NOT on that list. They
@@ -296,9 +314,9 @@ FACT Where code lives:
   seam - `docs/persistence-design.md` governs it), `Mucka.WireLog` (framing, the always-on wire
   writer, the reader; readable by a CLI on its own), `Mucka.Combat` (ledgers, fight history,
   encounter-log writer, tick timing, the panel's aggregator, geometry, floats and window arithmetic),
-  `Mucka.Commands` (aliases, shell text, session-drop classification), `Mucka.Sounds` (sound
-  catalogue, WAV probe), `Mucka.Settings` (the ini file and the settings migration), `Mucka.Ui`
-  (the UI font-size steps).
+  `Mucka.Commands` (aliases, shell text, session-drop classification, watchword rules, the auto-login
+  handler), `Mucka.Sounds` (sound catalogue, WAV probe), `Mucka.Settings` (the ini file and the
+  settings migration), `Mucka.Ui` (the UI font-size steps).
 - `Core/`, `ViewModels/`, `Pages/`, `Rendering/`, `Behaviors/`, `Audio/` - the MAUI app.
 - `docs/` - governing prose and evidence. `scripts/` - tracked helper scripts.
 

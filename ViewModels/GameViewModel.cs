@@ -817,7 +817,7 @@ public sealed class GameViewModel : BaseViewModel, IAsyncDisposable
         _profileName = profile.Name;
         _guidedLoginEnabled = profile.GuidedLogin;
         _profileHost = profile.Host;
-        _watchwords = WatchwordStore.Load();
+        _watchwords = WatchwordStore.Load(SettingsStore.ResolvePath());
         _sessionAliases = new SessionCommandAliases(AppInfo.VersionString);
         ScoreGraph = new ScoreGraphViewModel(
             () => _conn.DatabasePath, () => _conn.MuckaRunId, () => _profileHost,
@@ -1112,6 +1112,13 @@ public sealed class GameViewModel : BaseViewModel, IAsyncDisposable
         ShowLine(line);
     }
 
+    /// <summary>The most lines one <see cref="FlushPendingLines"/> pass takes.</summary>
+    private const int FlushBatchMaxLines = 256;
+
+    /// <summary>True while lines wait that the last <see cref="FlushPendingLines"/> pass left
+    /// behind: the caller flushes again on its next dispatcher turn.</summary>
+    public bool HasPendingLines => !_pendingLines.IsEmpty;
+
     // Queue a line for the pane and wake the flush.
     private void ShowLine(StyledLine line)
     {
@@ -1371,9 +1378,15 @@ public sealed class GameViewModel : BaseViewModel, IAsyncDisposable
         Interlocked.Exchange(ref _flushScheduled, 0);
         if (_pendingLines.IsEmpty) return null;
 
+        // At most FlushBatchMaxLines per pass, oldest first: this runs on the UI thread, and a backlog
+        // painted in one pass would hold it (Invariant #1). What is left is flushed by the next pass,
+        // which the caller schedules while HasPendingLines (the guard is set so the read loop does not
+        // also wake one).
         var batch = new List<StyledLine>();
-        while (_pendingLines.TryDequeue(out var line))
+        while (batch.Count < FlushBatchMaxLines && _pendingLines.TryDequeue(out var line))
             batch.Add(line);
+        if (!_pendingLines.IsEmpty)
+            Interlocked.Exchange(ref _flushScheduled, 1);
         // Mark whose message each speech span is (TextStyle.Own) and its message's channel
         // (TextStyle.Channel) before painting/buffering, so scrollback and the chat filter carry it
         // too; the renderer resolves colour and face at draw time. Over the whole drain, because a

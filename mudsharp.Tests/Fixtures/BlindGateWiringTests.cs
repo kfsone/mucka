@@ -48,7 +48,7 @@ public sealed class BlindGateWiringTests : IDisposable
     private static byte[] Fes(char blind)
         => [.. FesOpen, .. Encoding.Latin1.GetBytes($"81 81 94 94 95 95 50 50 1785 {blind} N N N 5 S\n")];
 
-    private static byte[] Text(string line) => Encoding.Latin1.GetBytes(line + "\r\n");
+    private static byte[] Text(string line) => Encoding.Latin1.GetBytes(CombatWire.Frame(line) + "\r\n");
 
     private readonly MudSession _session = new(new MudSessionOptions
     {

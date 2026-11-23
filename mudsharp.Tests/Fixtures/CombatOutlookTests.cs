@@ -43,6 +43,38 @@ public sealed class CombatOutlookTests
         Assert.Equal(OutlookVerdict.Unknown, outlook.Verdict);
     }
 
+    /// <summary>The player has dealt the whole estimated pool and the opponent is still on its feet:
+    /// the pool is wrong for this one. That is no verdict, never "winning in zero seconds", and the
+    /// survival ladder reads it as nothing.</summary>
+    [Theory]
+    [InlineData(50, 50)]
+    [InlineData(80, 50)]
+    public void Project_IsUnknown_WhenTheOpponentHasOutlastedTheWholePool(double damageDealt, double pool)
+    {
+        var outlook = CombatOutlook.Project(
+            elapsedSeconds: 30, damageDealt: damageDealt, damageTaken: 5,
+            ownHits: 6, opponentHits: 2, playerStamina: 100, estimatedPool: pool);
+
+        Assert.Equal(CombatOutlook.Unknown, outlook);
+        Assert.Equal(SurvivalReading.None, Survival.Read(outlook, 1000));
+
+        var unhurt = CombatOutlook.Project(
+            elapsedSeconds: 30, damageDealt: damageDealt, damageTaken: 0,
+            ownHits: 6, opponentHits: 0, playerStamina: 100, estimatedPool: pool);
+        Assert.Equal(CombatOutlook.Unknown, unhurt);
+    }
+
+    [Fact]
+    public void Project_StillProjects_WhenThePoolIsNotYetDealt()
+    {
+        var outlook = CombatOutlook.Project(
+            elapsedSeconds: 30, damageDealt: 49, damageTaken: 5,
+            ownHits: 6, opponentHits: 2, playerStamina: 100, estimatedPool: 50);
+
+        Assert.NotEqual(OutlookVerdict.Unknown, outlook.Verdict);
+        Assert.True(outlook.SecondsToKill > 0);
+    }
+
     [Fact]
     public void Project_SaysNothingWithoutAKnownPlayerStamina()
     {
@@ -104,19 +136,6 @@ public sealed class CombatOutlookTests
             ownHits: 4, opponentHits: 4, playerStamina: 40, estimatedPool: 60);
 
         Assert.Equal(OutlookVerdict.Even, outlook.Verdict);
-    }
-
-    [Fact]
-    public void Project_TreatsAnAlreadyExceededEstimateAsImminentRatherThanNegative()
-    {
-        // Dealt more than the historical median already: this one is tougher than usual. Remaining
-        // clamps at zero rather than going negative and inverting the verdict.
-        var outlook = CombatOutlook.Project(
-            elapsedSeconds: 30, damageDealt: 90, damageTaken: 10,
-            ownHits: 9, opponentHits: 2, playerStamina: 100, estimatedPool: 50);
-
-        Assert.Equal(0.0, outlook.SecondsToKill!.Value, 3);
-        Assert.Equal(OutlookVerdict.Winning, outlook.Verdict);
     }
 
     [Fact]

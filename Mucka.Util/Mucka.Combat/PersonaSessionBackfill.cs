@@ -32,9 +32,8 @@ namespace Mucka.Combat;
 /// recording swings for two more days. And a run that was killed rather than closed never wrote
 /// <c>mucka_runs.ended_ms</c>, so it is permanently ineligible for replay, because a run that may
 /// still be alive must never be replayed; five of the operator's 38 runs are in that state. Together
-/// those leave 1,762 of 9,732 swings with no login, and no amount of re-running will change it. 0004
-/// deleted what predates the wire log entirely, which is a smaller claim than it used to make
-/// here.</para>
+/// those leave 1,762 of 9,732 swings with no login, and no amount of re-running will change it. A fact
+/// row with no login is kept: nothing deletes it.</para>
 ///
 /// <para>Threading: opens its own short-lived connections and must run OFF the UI thread
 /// (Invariant #1). Safe alongside the live writer - WAL, plus the busy timeout every connection
@@ -64,7 +63,6 @@ public static class PersonaSessionBackfill
         try
         {
             using var connection = MuckaDb.Open(databasePath);
-            Execute(connection, "PRAGMA busy_timeout=5000;");
 
             var created = 0;
             foreach (var runId in RunsNeedingBackfill(connection, liveRunId))
@@ -400,12 +398,5 @@ public static class PersonaSessionBackfill
             command.Parameters.AddWithValue("$to", window.To);
             command.ExecuteNonQuery();
         }
-    }
-
-    private static void Execute(SqliteConnection connection, string sql)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
     }
 }

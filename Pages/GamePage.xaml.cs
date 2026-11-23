@@ -123,6 +123,23 @@ public partial class GamePage : ContentPage
 #if WINDOWS || MACCATALYST
     // The mouse on the terminal (Rendering/TerminalPointer.cs).
     private Mucka.Rendering.TerminalPointer? _terminalPointer;
+
+    // The metronome switch's hit target, laid over the switch the rail canvas draws. The vertical
+    // position reads the same track the canvas draws the switch against, so it cannot drift off it;
+    // the right inset and the vertical nudge are real dp, not derived from the canvas, so those two
+    // can drift from the drawn switch.
+    private const double MetronomeHitSizeDp = 24.0;
+    private const double MetronomeHitRightInsetDp = 6.0;
+    private const double MetronomeHitVerticalNudgeDp = 2.0;
+
+    private void PlaceCombatMetronomeHit()
+    {
+        var (_, _, bottom, _) = CombatRailView.TickTrackDp(RailContentWidthDp, RailShowStats);
+        CombatMetronomeHit.WidthRequest = MetronomeHitSizeDp;
+        CombatMetronomeHit.HeightRequest = MetronomeHitSizeDp;
+        CombatMetronomeHit.Margin = new Thickness(0, 0, MetronomeHitRightInsetDp,
+            bottom - (MetronomeHitSizeDp / 2.0) + MetronomeHitVerticalNudgeDp);
+    }
 #endif
 
 #if WINDOWS
@@ -773,6 +790,12 @@ public partial class GamePage : ContentPage
                 Terminal.AppendLines(newLines);
             }
         }
+
+        // A pass is bounded (GameViewModel.FlushPendingLines); the rest goes in the next dispatcher
+        // turn, so a backlog never holds the UI thread and typing runs in between. Not once the page
+        // has let the session go: what is left waits for the catch-up flush of the next attach.
+        if (_attached && _vm.HasPendingLines)
+            Dispatcher.Dispatch(DoFlushWork);
     }
 
     // Character width in MAUI logical pixels - delegates to the view-model so both
@@ -1974,19 +1997,8 @@ public partial class GamePage : ContentPage
     private static Microsoft.UI.Xaml.Media.SolidColorBrush FloatBrush(Color color)
         => new(Microsoft.Maui.Platform.ColorExtensions.ToWindowsColor(color));
 
-    /// <summary>Each pooled element's fixed box, in dp. Fixed so the element is ARRANGED once and
-    /// never again: a float's whole position is a Composition Translation off that one arranged
-    /// rectangle, which is what keeps a combat event out of MAUI layout entirely. The widest string
-    /// any float can carry is a five-character bracket, and this holds it.
-    ///
-    /// <para>The width answers to that string and to nothing else. It still has to fit: the box is
-    /// placed left-edge-first at <c>CombatRailView.FloatOriginDp</c>, which is clear of the
-    /// name column, and 92 from there stays inside the panel at the narrow width as well as the
-    /// wide one.</para></summary>
-    private const double CombatFloatWidthDp = 92.0;
-    /// <summary>A float's whole life, read from RailFloatBudget's expiry rather than restated, so
-    /// the animation and the budget cannot disagree about when a slot is free again.</summary>
-    private static readonly TimeSpan CombatFloatDuration = RailFloatBudget.Lifetime;
+    // Each pooled element's box is RailFloatBudget.BoxWidthDp wide, and a float lives
+    // RailFloatBudget.Lifetime: the animation and the budget cannot disagree about either.
 
     /// <summary>
     /// Builds the float pool and hooks the event that feeds it.
@@ -2031,7 +2043,7 @@ public partial class GamePage : ContentPage
                 //
                 // Everything after construction is Composition Translation - see the section
                 // remarks on why layout is off limits.
-                WidthRequest = CombatFloatWidthDp,
+                WidthRequest = RailFloatBudget.BoxWidthDp,
                 HeightRequest = RailFloatPlacement.CombatFloatHeightDp,
                 HorizontalOptions = LayoutOptions.Start,
                 VerticalOptions = LayoutOptions.Start,
@@ -2137,10 +2149,10 @@ public partial class GamePage : ContentPage
         // element - measured in play when the request was 92x18, it was arranged at the natural size
         // of whatever text it last held (heights of 16.34, widths tracking the string), because these
         // four are added to the Grid in code rather than declared in XAML. The placement arithmetic
-        // in OnCombatFloatRaised centres a 92dp box on the anchor, so without this the float lands
-        // about half its width to the left of the pane it is reporting on, and the centred text
-        // alignment has nothing to centre within.
-        fe.Width = CombatFloatWidthDp;
+        // in OnCombatFloatRaised puts the box's left edge at the origin CombatRailView.FloatOriginDp
+        // returns, moved sideways by RailFloatPlacement.For (no centring on the anchor), so this
+        // fixed RailFloatBudget.BoxWidthDp box is what the text below is aligned within.
+        fe.Width = RailFloatBudget.BoxWidthDp;
         fe.Height = RailFloatPlacement.CombatFloatHeightDp;
 
         // The handle spawning writes through. MAUI's LabelHandler creates a plain TextBlock
@@ -2154,7 +2166,7 @@ public partial class GamePage : ContentPage
         textBlock.Foreground = _floatBrushMiss;
         // Left, to match the single left column every float is placed in. Asserted natively
         // beside the box above rather than left to the Label's HorizontalTextAlignment, for the
-        // same reason the box is: centred text in a 92dp box would start the number half a box
+        // same reason the box is: centred text in a RailFloatBudget.BoxWidthDp box would start the number half a box
         // in from the edge the placement just put it against.
         textBlock.TextAlignment = Microsoft.UI.Xaml.TextAlignment.Left;
 
@@ -2407,7 +2419,7 @@ public partial class GamePage : ContentPage
         // up in a deliberate overlap. See RailFloatPlacement.For for both rules.
         var (x, y) = RailFloatPlacement.For(grant.Cluster, origin);
 
-        if (!layer.Play(x, y, CombatFloatDuration,
+        if (!layer.Play(x, y, RailFloatBudget.Lifetime,
                 () =>
                 {
                     _combatFloatBudget.Retire(grant.PoolSlot, grant.Token);
@@ -2757,16 +2769,7 @@ public partial class GamePage : ContentPage
     /// </summary>
     private void OnCombatMetronomeHandlerChanged(object? sender, EventArgs e)
     {
-        // The vertical position reads the same track the canvas draws the switch against, so it
-        // cannot drift off it. The right inset and the vertical nudge are real dp, not derived from
-        // the canvas, so those two can drift from the drawn switch.
-        var (_, _, bottom, _) = CombatRailView.TickTrackDp(RailContentWidthDp, RailShowStats);
-        const double sizeDp = 24.0;
-        const double rightInsetDp = 6.0;
-        const double verticalNudgeDp = 2.0;
-        CombatMetronomeHit.WidthRequest = sizeDp;
-        CombatMetronomeHit.HeightRequest = sizeDp;
-        CombatMetronomeHit.Margin = new Thickness(0, 0, rightInsetDp, bottom - (sizeDp / 2.0) + verticalNudgeDp);
+        PlaceCombatMetronomeHit();
 
         if (CombatMetronomeHit.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.Control control)
         {
