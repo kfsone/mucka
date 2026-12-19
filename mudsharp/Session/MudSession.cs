@@ -1237,8 +1237,7 @@ public sealed class MudSession : IDisposable
         _combat.ForceEnd(CombatClock(), "world reset");
         // Raised only past the corroboration above, so a stray "Something magical is happening."
         // with no reset due tells nobody anything. This is the moment the world actually turned
-        // over - consumers that were previously hanging off AutoResetInitiated, which fires on the
-        // WARNING two minutes earlier, should hang off this instead.
+        // over; AutoResetInitiated fires on the warning two minutes earlier.
         WorldResetLanded?.Invoke();
     }
 
@@ -1780,11 +1779,10 @@ public sealed class MudSession : IDisposable
     }
 
     // -- Post-character-select setup swallow -------------------------------------
-    // Commands injected on game-mode entry, in order. `score` MUST stay last: its reply frame is
-    // the one whose closing prompt shuts the swallow window. Future user-defined setup commands go
-    // BEFORE `score`. (A trailing CTRL-T "done" sentinel was tried and removed - the server
-    // answers CTRL-T on receipt, ~500ms ahead of the queued command outputs, so it cannot mark
-    // completion; verified from a live session recording.)
+    // Commands injected on game-mode entry, in order. `score` is last: its reply frame's closing
+    // prompt shuts the swallow window. User-defined setup commands go before it. A trailing CTRL-T
+    // "done" sentinel cannot mark completion: the server answers CTRL-T on receipt, ~500ms ahead of
+    // the queued command outputs (live session recording).
     private static readonly string[] SetupCommands = { "identify", "fightbrief", "auto fex", "score" };
 
     // The batch as one write, as it goes on the wire and as a recording holds it.

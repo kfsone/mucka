@@ -3,12 +3,11 @@ namespace MudSharp.Protocol;
 /// <summary>
 /// Semantic scopes opened by C1 colour codes. MUD2 brackets every piece of structured output in
 /// a colour push: the code that starts a chat message, an FE-probe response, a room long
-/// description or the prompt container pushes a colour frame, and the scope lasts exactly until
-/// that frame unwinds (a bare FF FF pop, a C90 colour throw, or the C00 init_stack reset). The
-/// colour stack in <see cref="Mud2C1Decoder"/> is therefore the single source of truth for
-/// "where am I in the stream": each stack frame records the scopes it opened, scope lifetime IS
-/// frame lifetime, and <see cref="MudStreamParser.OnC1ScopesClosed"/> runs the end-of-scope
-/// actions when frames unwind.
+/// description or the prompt container pushes a colour frame, and the scope lasts until that
+/// frame unwinds (a bare FF FF pop, a C90 colour throw, or the C00 init_stack reset). The colour
+/// stack in <see cref="Mud2C1Decoder"/> holds the stream position: each stack frame records the
+/// scopes it opened, scope lifetime is frame lifetime, and
+/// <see cref="MudStreamParser.OnC1ScopesClosed"/> runs the end-of-scope actions when frames unwind.
 ///
 /// To add a new stream scope:
 ///   1. add a flag here;
@@ -16,9 +15,8 @@ namespace MudSharp.Protocol;
 ///      (or <c>MoveScopeToTop</c> when the decision comes after the push, like the prompt gate);
 ///   3. read it via a <c>C1.HasScope(...)</c> property on <see cref="MudStreamParser"/>;
 ///   4. put any end-of-scope action in <see cref="MudStreamParser.OnC1ScopesClosed"/>.
-/// Do NOT add a standalone bool + depth-counter pair for new stream state - that pattern's
-/// hand-maintained unwind comparisons ('&lt;' vs '&lt;=') caused repeated missed-close bugs
-/// before this mechanism replaced them.
+/// Rejected: a standalone bool + depth-counter pair per stream state. Its hand-maintained unwind
+/// comparisons ('&lt;' vs '&lt;=') missed closes repeatedly.
 /// </summary>
 [Flags]
 internal enum C1Scope

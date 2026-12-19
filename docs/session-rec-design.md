@@ -1,37 +1,24 @@
 # Session recording (`rec`), as plain text
 
-What `rec` produces is **a transcript of the screen**: what the player saw, in the order they saw
-it, with MUD2's markup resolved away. One file per session,
+What `rec` produces is a transcript of the screen: what the player saw, in the order they saw it,
+with MUD2's markup resolved away. One file per session,
 `~/.mucka/session-rec.{host}.{yyyyMMdd-HHmmss}.txt`.
 
-It is deliberately the lossy, human half of the pair. The full record is the wire log, which
-is always on and needs no decision here (`docs/persistence-design.md`). Nothing in this document
-may be read as a reason to weaken that; a transcript that disagrees with `wire` is the transcript
-that is wrong.
+`rec` is the lossy, human half of the pair; the full record is the wire log, which is always on
+(`docs/persistence-design.md`). A transcript that disagrees with `wire` is wrong.
 
-## Clio does this, and its shape is the one to copy
+## Clio
 
-`G:\Source\clio-1.8a` is the North Star for client design, and it logs sessions. What it does,
-from `src/logging.c` and `src/main.c`:
+EVIDENCE `G:\Source\clio-1.8a`, `src/logging.c`, `src/wdisplay.c` and `src/main.c`: Clio logs the
+display, not the socket. `wdisplay` calls `ldisplay(w, s)` with the string as given, not the string
+mapped through `o_codepage`. Only a window opened with `logged=1` is logged, and that is `mwin`, the
+main scrolling window; every other window (status line, input window, map panel) passes 0. The file
+is a character stream with no timestamps, no direction markers and no framing, bracketed by one line,
+`Logging by Clio MUD2 client from {host} starting on {date}.`, and a matching `finished on` line.
+`\b` seeks the file back one byte, so an in-place correction reads correctly.
 
-- **It logs the display, not the socket.** `ldisplay()` is called from `wdisplay()`, on the same text
-  that window is being asked to show.
-- **But one step upstream of the codepage.** `wdisplay` maps its string through `o_codepage` into
-  `buf`, hands `buf` to curses, and then calls `ldisplay(w, s)` - `s`, the unmapped original. The
-  file gets the client's own text; the codepage translation is for the glyphs on the terminal and
-  does not reach the log.
-- **It logs one window.** Windows carry a `logged` flag set at `wopen()`. `main.c` opens the status
-  line, the main scrolling window and the input window (twice, for two screen sizes), and only
-  `mwin`, the main scrolling window, passes `logged=1`. The map panel opens its own in
-  `map_panel.c` and passes 0.
-- **It is a character stream, not a record format.** No timestamps, no direction markers, no
-  framing. `\b` seeks back one byte so an in-place correction reads correctly in the file.
-- **It is bracketed by one line at each end**: `Logging by Clio MUD2 client from {host} starting on
-  {date}.` and a matching `finished on`.
-- The file is `.txt`, named from the clock.
-
-Note what Clio does NOT do: it never logs the input window. Mucka's target includes input, and the
-next section is why that costs nothing.
+DECISION `rec` copies Clio's shape: the display rather than the socket, one window, a plain character
+stream, a header and a footer line. It differs by including input (next section).
 
 ## Input is already in the output
 
@@ -61,17 +48,15 @@ The three things that are typed but never echoed, and what happens to each:
 
 ## Where the tap goes
 
-`GameViewModel.OnLineReady`. It is the single funnel: server lines arrive there via
-`_conn.LineReady` and every client-side system line via `AddSystemLine`.
+`GameViewModel.OnLineReady` is the single funnel: server lines arrive there via `_conn.LineReady`
+and every client-side system line via `AddSystemLine`. `AddSystemLine` also reaches it from UI-thread
+command handlers, `ToggleRecording` among them; Invariant #1 holds because `Append` does no I/O and
+no allocation storm.
 
-It is NOT a TCP-thread-only path - `AddSystemLine` reaches it from UI-thread command handlers,
-`ToggleRecording` among them. Invariant #1 holds because `Append` does no I/O and no allocation
-storm, not because of where it runs.
-
-It must **not** be `TerminalView`. The chat filter in `GamePage.DoFlushWork` decides what reaches
-the view, and toggling it replays `ChatSnapshot()` through `AppendLines` - a recorder downstream of
-that would record a filtered session and duplicate it on every toggle. `OnLineReady` is upstream of
-the filter and sees the whole stream once.
+The tap is not `TerminalView`. The chat filter in `GamePage.DoFlushWork` decides what reaches the
+view, and toggling it replays `ChatSnapshot()` through `AppendLines`; a recorder downstream of that
+records a filtered session and duplicates it on every toggle. `OnLineReady` is upstream of the filter
+and sees the whole stream once.
 
 Second tap: `AnnotationReady`, for the F-key notes above, recorded the way `InjectAbovePartial`
 displays them - standalone, not merged into the prompt.
@@ -101,22 +86,20 @@ which is what `TerminalView.AppendLines` applies before buffering - same input, 
 ## The file
 
 - UTF-8. `PlainText` is a .NET string; the repo's ASCII rule is about the repo, not runtime output.
-- Opened on arm, on the calling thread, so a failure has a human in front of it - the reason the
-  old sink opened in its constructor.
+- Opened on arm, on the calling thread, so a failure has a human in front of it.
 - Recording a line hands a string to an unbounded channel; one background task does the writing,
   `AutoFlush` on. Surviving a crash mid-session is most of why the file exists. Callers may be on
   the UI thread and nothing on that path may touch the file (Invariant #1). The opening line is the
   exception - the constructor writes it, before that task starts.
 - A write that fails after arming ends the recording and reports itself to the terminal. A file that
   silently stopped growing under a lit chip is the failure worth engineering against here.
-- The client's own "Recording started/stopped/failed" notes go to the screen and **not** into the
-  transcript. A transcript records the session, not its own existence, and the header and footer
-  lines already mark where it begins and ends.
+- The client's own "Recording started/stopped/failed" notes go to the screen and not into the
+  transcript; the header and footer lines mark where it begins and ends.
 
-  They are kept out by a `transcribe: false` flag on the line, **not** by attaching the recorder
-  after the note or detaching it before. Sequencing around the field looks equivalent and is not:
-  the read loop delivers lines throughout, so every instant the field is null while the file is open
-  is a line the transcript silently loses. The recorder is attached the instant it exists.
+  They are kept out by a `transcribe: false` flag on the line, not by attaching the recorder after
+  the note or detaching it before. The read loop delivers lines throughout, so every instant the
+  field is null while the file is open is a line the transcript silently loses. The recorder is
+  attached the instant it exists.
 - `-record` arms on the read-loop thread, before `OnGameModeEntered` marshals the rest of its work.
   A dispatched block waits its turn while the read loop is still delivering the entry banner and the
   first room, which is precisely what the flag was asked to capture. It also puts the one synchronous
@@ -128,14 +111,11 @@ which is what `TerminalView.AppendLines` applies before buffering - same input, 
 
 ## Where the code lives
 
-`Mucka.Terminal`. It already references `mudsharp`, already owns the commit semantics and the
-sanitiser, is MAUI-free, and is tested by `Mucka.Terminal.Tests`. Putting it in `Mucka.WireLog`
-instead would mean a new reference edge from the byte-level library to the screen library, which is
-backwards; a sixth `Mucka.Util` library for one file is not worth the entry in `CLAUDE.md`.
-
-The wart is file I/O in a library named for a buffer. If that is the wrong trade, the alternative is
-to split it - commit semantics stay here, the file half moves to `Mucka.WireLog` as a plain
-string sink - at the cost of the glue landing in `Core/`, where the MAUI-free suites cannot test it.
+DECISION The recorder lives in `Mucka.Terminal`, which references `mudsharp`, owns the commit
+semantics and the sanitiser, is MAUI-free and is tested by `Mucka.Terminal.Tests`. Rejected:
+`Mucka.WireLog`, which would add a reference edge from the byte-level library to the screen library,
+a split with the file half in `Mucka.WireLog`, which puts the glue in `Core/`, where the MAUI-free
+suites cannot test it, and a new `Mucka.Util` library for one file.
 
 The same recorder writes the Logs page's text log afterwards, from a Session's recording
 (`SessionTextLog`, through the constructor that takes a `TextWriter`), so a log made later and a
@@ -163,9 +143,9 @@ exercises is already covered.
 
 ## Settled by the operator
 
-1. **Hand-armed, as before.** Not always on, which is the one place `rec` differs from the wire log.
+1. **Hand-armed.** Not always on, which is the one place `rec` differs from the wire log.
    Off until pressed, from any of:
-   - the `rec` chip in the wide status bar, as it was before;
+   - the `rec` chip in the wide status bar;
    - an `(R)` in the compact bar's elastic spacer column - grey idle, red recording. The compact bar
      has no room for a labelled chip, and riding the `*` column means it widens nothing and moves
      nothing when it appears;
@@ -173,16 +153,14 @@ exercises is already covered.
      control has a name on it at every width and on a phone;
    - `-record` on the command line.
 
-   The three on-screen ones are the same toggle, and all of them are available at all times - at the
-   shell, before login, mid-fight. The controls were once gated on game mode; that was left over from
-   when recording was a debug-build feature, and it is gone. Nothing may reintroduce a gate: he
-   prunes transcripts by starting and stopping them, and a control that disappears is one he cannot
-   use.
+   RULE The three on-screen controls are one toggle, available at the shell, before login and
+   mid-fight; the operator prunes transcripts by starting and stopping them.
+   enforced_by: none: judgement
 
-   **`-record` ARMS; it does not toggle.** It fires at the first game-mode entry, which is after the
-   shell - so by the time it runs he may already have started recording by hand, and a toggle would
-   switch off the recording he had just switched on. `StartRecording` is the arm-only path and is a
-   no-op when something is already recording; `ToggleRecording` is what the three controls call.
+   `-record` arms and does not toggle. It fires at the first game-mode entry, after the shell, when
+   the operator may already have started recording by hand and a toggle would switch that recording
+   off. `StartRecording` is the arm-only path and is a no-op when something is already recording;
+   `ToggleRecording` is what the three controls call.
 2. **The account ID is not masked.** A transcript armed before login carries it in clear - which is
    reachable, since arming is. Clio does the same, and the file is on his own machine.
 

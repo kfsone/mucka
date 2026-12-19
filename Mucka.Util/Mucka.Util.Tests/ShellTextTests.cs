@@ -183,12 +183,9 @@ public class ShellTextTests
     /// <c>ShellText</c> predicates it matches.
     ///
     /// <para>The combined landmark predicate guided login waits on is composed inside
-    /// <c>GuidedLoginController.SendPlayAndGetSlotsAsync</c>, in the MAUI assembly, and no test can
-    /// call it. Rebuilding the five-clause OR here out of the same predicates and asserting the
-    /// local copy asserted nothing about the production one - reorder or drop a clause there and
-    /// the copy still holds. It is gone; the real predicates it was made of are asserted
-    /// individually below, and the composition needs the move into <c>ShellText</c> before it can
-    /// be pinned at all.</para>
+    /// <c>GuidedLoginController.SendPlayAndGetSlotsAsync</c>; the resend it drives is pinned by
+    /// <c>GuidedLoginControllerTests.APlayEatenByStaleInputIsSentAgain</c>. The real predicates it
+    /// is made of are asserted individually below.</para>
     /// </summary>
     [Fact]
     public void OptionUnavailableAfterOurP_IsRecognisedAndCarriesNoDbInitPhrase()

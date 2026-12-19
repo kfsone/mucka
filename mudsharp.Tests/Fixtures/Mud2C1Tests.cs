@@ -689,8 +689,8 @@ public class Mud2C1Tests
     }
 
     // -- C08 stale-stats hints ---------------------------------------------------
-    // The parser no longer probes directly; it emits ProbeHintReceived and the
-    // session schedules the probe. No C1 code may produce OutgoingBytes any more.
+    // The parser does not probe directly; it emits ProbeHintReceived and the
+    // session schedules the probe. No C1 code produces OutgoingBytes.
 
     [Fact]
     public void C08_Bare_HintsStamina_LikeC08C00()
@@ -1139,8 +1139,7 @@ public class Mud2C1Tests
     }
 
     // -- Stale-stats hints --------------------------------------------------------
-    // These codes previously sent an instant FES probe (txfes); they now emit
-    // debounced ProbeHintReceived events instead, and never OutgoingBytes.
+    // These codes emit debounced ProbeHintReceived events, and never OutgoingBytes.
 
     [Fact]
     public void C06_Bare_DoesNotHint()

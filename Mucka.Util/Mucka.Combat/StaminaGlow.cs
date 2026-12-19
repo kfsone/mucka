@@ -6,17 +6,19 @@ namespace Mucka.Combat;
 /// How loud the Combat Rail's stamina alarm is at a given stamina - the panel's trim and glow, and the
 /// 1px rules around the terminal and input row. Operator rules:
 ///
-/// <para><b>Amber from 30, red at 20.</b> The ten stamina above the red are planning-the-exit
-/// territory, an amber ramp in <see cref="Steps"/> steps that grows in colour, intensity and speed;
-/// at or below 20 the exit should already be typed and ready.</para>
+/// <para><b>Amber from <see cref="AmberStamina"/>, red at <see cref="RedStamina"/>.</b> The stamina
+/// between the two is planning-the-exit territory, an amber ramp in <see cref="Steps"/> steps that
+/// grows in colour, intensity and speed; at or below <see cref="RedStamina"/> the exit should already
+/// be typed and ready.</para>
 ///
 /// <para><b>Big hitters move both bands up.</b> In a fight, red starts where one more of the largest
 /// blow a live creature has landed could kill (one above that blow), and amber where two could (one
-/// above twice it), whenever those are higher than 20 and 30. Something that has hit for 39 makes the
-/// red due at 40 and the amber at 79. Only live creatures count, and only in a fight: out of combat
-/// there are no hits to worry about and the bands are 30 and 20. Incoming damage does not scale with
-/// the player's stats (dexterity moves accuracy and avoidance, not the size of a blow), so the bands
-/// are absolute stamina, never a fraction of the maximum.</para>
+/// above twice it), whenever those are higher than <see cref="RedStamina"/> and
+/// <see cref="AmberStamina"/>. Something that has hit for 39 makes the red due at 40 and the amber at
+/// 79. Only live creatures count, and only in a fight: out of combat there are no hits to worry about
+/// and the bands are <see cref="AmberStamina"/> and <see cref="RedStamina"/>. Incoming damage does not
+/// scale with the player's stats (dexterity moves accuracy and avoidance, not the size of a blow), so
+/// the bands are absolute stamina, never a fraction of the maximum.</para>
 ///
 /// <para><b>Trim, then the whole panel.</b> The ramp starts as a band of light around the inside edge
 /// of the panel; from <see cref="WholePanelFromLevel"/>, mid-ramp, the whole panel glows as well.</para>
@@ -36,7 +38,7 @@ public static class StaminaGlow
     public const int Red = Steps + 1;
 
     /// <summary>The first level at which the whole panel glows rather than only its trim: the middle
-    /// of the ramp, 25-26 stamina with the bands at 30 and 20.</summary>
+    /// of the ramp.</summary>
     public const int WholePanelFromLevel = 3;
 
     /// <summary>Where the bands start: red at or below <c>RedAt</c>, the amber ramp at or below
@@ -44,8 +46,8 @@ public static class StaminaGlow
     public readonly record struct Bands(int RedAt, int AmberFrom);
 
     /// <summary>The bands for a fight whose largest blow from a live creature is
-    /// <paramref name="largestLiveBlow"/>; null - no measured blow, or not in a fight - gives 20 and
-    /// 30.</summary>
+    /// <paramref name="largestLiveBlow"/>; null - no measured blow, or not in a fight - gives
+    /// <see cref="RedStamina"/> and <see cref="AmberStamina"/>.</summary>
     public static Bands BandsFor(double? largestLiveBlow)
     {
         if (largestLiveBlow is not double blow)

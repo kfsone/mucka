@@ -8,36 +8,24 @@ using Mucka.Store;
 namespace Mucka.Combat;
 
 /// <summary>
-/// Reconstructs <c>persona_sessions</c> for rows recorded before the table existed, by replaying the
-/// wire log through the same parser that produced them, and then hands every unclaimed fact row to
-/// the login it happened in.
+/// Reconstructs <c>persona_sessions</c> for rows recorded before the table existed by replaying the
+/// wire log through the parser that produced them, then attributes every unclaimed fact row to the
+/// login it happened in. Reconstruction skips a run that already has sessions; attribution does not,
+/// because the live path can leave rows unclaimed behind its own sessions.
 ///
-/// <para>Those are two phases on purpose. Reconstruction is skipped for a run that already has
-/// sessions; attribution is not, because the live path records sessions of its own and can still
-/// leave rows unclaimed behind them.</para>
+/// <para>A login boundary is the server's game-mode transition, which only the C1 decoder sees, so it
+/// is recovered by replay; nothing is inferred from timestamps or gaps. <c>Mucka.Store</c> has no
+/// game model, so this is not a migration: it is idempotent, fills only what is empty and runs after
+/// migration.</para>
 ///
-/// <para><b>Why a replay and not a query.</b> A login boundary is not in any column: it is the
-/// server's own game-mode transition, which only the C1 decoder can see. The wire log kept the bytes,
-/// so the boundary is still recoverable - it just has to be read the same way it was read live.
-/// Nothing is inferred from timestamps or gaps.</para>
+/// <para>EVIDENCE: a login is unrecoverable where the bytes that announced it did not survive. A run's
+/// wire can be pruned while it was still playing (run 1 of the operator's store: 8,905 wire records
+/// ending an hour in, then swings for two more days). A run killed rather than closed never wrote
+/// <c>mucka_runs.ended_ms</c> and is ineligible for replay (five of the operator's 38 runs). Those
+/// leave 1,762 of 9,732 swings with no login. A fact row with no login is kept.</para>
 ///
-/// <para><b>Why it is not a migration.</b> <c>Mucka.Store</c> deliberately has no game model, so a
-/// DbUp script cannot reach the parser. Instead this is idempotent and runs after migration: it fills
-/// only what is empty, so a second run does nothing and an interrupted first run heals itself.</para>
-///
-/// <para><b>It cannot reach further than the wire log does, and "every fact row has a login" is not
-/// true.</b> A login is only recoverable where the bytes that announced it survive, and two ordinary
-/// things break that. A run may have had its wire pruned out from under it while it was still
-/// playing - run 1 of the operator's store has 8,905 wire records ending an hour in and kept
-/// recording swings for two more days. And a run that was killed rather than closed never wrote
-/// <c>mucka_runs.ended_ms</c>, so it is permanently ineligible for replay, because a run that may
-/// still be alive must never be replayed; five of the operator's 38 runs are in that state. Together
-/// those leave 1,762 of 9,732 swings with no login, and no amount of re-running will change it. A fact
-/// row with no login is kept: nothing deletes it.</para>
-///
-/// <para>Threading: opens its own short-lived connections and must run OFF the UI thread
-/// (Invariant #1). Safe alongside the live writer - WAL, plus the busy timeout every connection
-/// here sets.</para>
+/// <para>Opens its own short-lived connections; run off the UI thread (Invariant #1). WAL and the
+/// busy timeout every connection sets cover the live writer.</para>
 /// </summary>
 public static class PersonaSessionBackfill
 {
@@ -46,17 +34,12 @@ public static class PersonaSessionBackfill
     internal readonly record struct Login(long StartedMs, long? EndedMs, string? Persona, string? EndNote);
 
     /// <summary>
-    /// Fills in every login the wire log can still account for, then attributes whatever fact rows
-    /// are still unclaimed. Returns how many <c>persona_sessions</c> rows were created; zero when
-    /// there is nothing left to reconstruct, which is the steady state - and note that zero does not
-    /// mean nothing happened, because attribution runs either way.
+    /// Fills in every login the wire log can account for, then attributes unclaimed fact rows.
+    /// Returns the number of <c>persona_sessions</c> rows created; attribution runs regardless.
     /// </summary>
-    /// <param name="liveRunId">The run this client is recording into right now, excluded from the
-    /// replay. Without it there is a race: this runs fire-and-forget at start-up while the connection
-    /// is already feeding bytes, so a login can complete in the wire log before the live path's own
-    /// INSERT lands - at which point the current run looks exactly like an un-backfilled one and gets
-    /// a duplicate session row. Nothing is corrupted (attribution only fills nulls), but the ghost row
-    /// is permanent, because afterwards the run "has sessions" and is skipped for ever.</param>
+    /// <param name="liveRunId">Run being recorded now; excluded from the replay. The backfill starts
+    /// fire-and-forget while the connection feeds bytes, and a login completing in the wire log before
+    /// the live insert would give this run a duplicate session row.</param>
     public static int Run(string databasePath, long? liveRunId = null,
         Action<string, Exception>? onError = null)
     {
@@ -68,11 +51,8 @@ public static class PersonaSessionBackfill
             foreach (var runId in RunsNeedingBackfill(connection, liveRunId))
                 created += ReconstructSessions(connection, runId);
 
-            // Separate phase, and deliberately not folded back into the one above. Reconstruction is
-            // guarded by "this run has no sessions", which is right for creating them and wrong for
-            // attribution: a run whose sessions the LIVE path recorded is skipped entirely, so rows it
-            // left unclaimed would never be reachable. Attribution keyed on the sessions themselves
-            // reaches those too, and having one rule instead of two is the point.
+            // Separate phase: reconstruction skips a run that has sessions, so rows the live path left
+            // unclaimed there are reached only by attribution, which keys on the sessions themselves.
             AttributeUnclaimedRows(connection, liveRunId);
 
             return created;
@@ -89,21 +69,14 @@ public static class PersonaSessionBackfill
     /// <summary>
     /// Runs that still have wire bytes and no logins recorded against them, excluding the live one.
     ///
-    /// <para>"No logins" is the idempotence guard. It holds for every FINISHED run: one from before
-    /// the table existed has none until this fills them, one recorded since opened its own at
-    /// game-mode entry, and neither changes afterwards. It does NOT hold for a run still going, which
-    /// passes through "has wire, has no sessions yet" on its way to its first login. Replaying one
-    /// then invents a session for a login the live path is about to record, and the ghost is
-    /// permanent, because afterwards the run "has sessions" and is skipped for ever.</para>
+    /// <para>"No logins" is the idempotence guard for a finished run. A run still going passes
+    /// through "has wire, no sessions yet" before its first login, and replaying it would add a
+    /// session for a login the live path is about to record.</para>
     ///
-    /// <para><b>Every unfinished run is excluded, not just this client's.</b> A <c>mucka_runs</c> row
-    /// gets its <c>ended_ms</c> when that store is disposed, so a null one is a run whose process may
-    /// still be alive - and the operator runs several Muckas at once, on different MUD2s or different
-    /// personas, which 0003 records as a design fact. An earlier version excluded only
-    /// <paramref name="liveRunId"/>, which is a one-instance fix to a multi-instance problem: a second
-    /// client starting eighteen seconds after the first would happily replay the first's open run.
-    /// The cost of the wider rule is that a run left unfinished by a crash is never backfilled, which
-    /// is the safe direction - it keeps its rows unattributed rather than gaining invented ones.</para>
+    /// <para>Every unfinished run is excluded, not only <paramref name="liveRunId"/>: a
+    /// <c>mucka_runs</c> row gets its <c>ended_ms</c> when its store is disposed, so a null one may
+    /// belong to a live process, and several clients can run at once (0003_persona_sessions.sql). A run
+    /// left unfinished by a crash is never backfilled and keeps its rows unattributed.</para>
     /// </summary>
     private static List<long> RunsNeedingBackfill(SqliteConnection connection, long? liveRunId)
     {
@@ -186,21 +159,16 @@ public static class PersonaSessionBackfill
     /// <summary>
     /// Every login that has a definite end, oldest first.
     ///
-    /// <para><b>A login cannot outlive the process that recorded it.</b> One with no recorded exit -
-    /// the operator closed Mucka while still logged in, which is ordinary, not a crash - ends where
-    /// the next login in the same run begins, or failing that where the RUN ended. It used to end
-    /// nowhere, and since runs are replayed oldest first, the earliest such login claimed every fact
-    /// row written afterwards, for ever, across other runs and other personas.</para>
+    /// <para>A login with no recorded exit (Mucka closed while logged in) ends where the next login in
+    /// the same run begins, or failing that where the run ended.</para>
     ///
     /// <para>Unfinished runs are excluded, so <c>r.ended_ms</c> is never null and a window always has
-    /// an upper bound. That is why <see cref="AttributeRows"/> takes a <c>long</c> rather than a
-    /// nullable one: an unbounded claim is now unsayable rather than merely unsaid.</para>
+    /// an upper bound; <see cref="AttributeRows"/> takes a <c>long</c> for that reason.</para>
     ///
-    /// <para><b>Concurrent runs are not resolvable here.</b> The operator runs several Muckas at once,
-    /// and the fact tables carry no run of their own - only the login - so where two runs overlap, a
-    /// row inside both windows goes to whichever login started first. In the operator's store that is
-    /// 81 swings of 9,461. Fixing it properly means stamping the run on every fact row; ordering by
-    /// <c>started_ms</c> at least makes the wrong answer the same wrong answer every time.</para>
+    /// <para>Concurrent runs are not resolvable here. The fact tables carry the login but not the run,
+    /// so where two runs overlap, a row inside both windows goes to the login that started first
+    /// (ordered by <c>started_ms</c>). EVIDENCE: 81 swings of 9,461 in the operator's store. Stamping
+    /// the run on every fact row would resolve it.</para>
     /// </summary>
     private static List<Window> BoundedSessions(SqliteConnection connection, long? liveRunId)
     {
@@ -277,14 +245,9 @@ public static class PersonaSessionBackfill
         session.GameModeEntered += () => { openedAt = ts; persona = picked; picked = null; watcher.Begin(); };
         session.CharacterIdentified += name => persona = name;
 
-        // The one classifier, driven from what a replay can actually observe.
-        //
-        // WorldResetLanded is deliberately NOT subscribed, and subscribing it would be dead code:
-        // MudSession corroborates that event against DateTime.UtcNow before raising it, so on bytes
-        // recorded days ago the check never passes. The watcher picks the reset up from its own line
-        // instead - see ShellText.IsWorldResetLandingLine. Without that it recorded a reset-ended
-        // login as `died`, because the summary a reset prints on the way out is the same one a death
-        // prints, and the live path recorded `reset` for the same event.
+        // WorldResetLanded is not subscribed: MudSession corroborates it against DateTime.UtcNow
+        // before raising it, which cannot pass on recorded bytes. The watcher takes the reset from
+        // its own line instead (ShellText.IsWorldResetLandingLine).
         session.PersonaWiped += watcher.NotePersonaWiped;
         session.LineReady += line =>
         {

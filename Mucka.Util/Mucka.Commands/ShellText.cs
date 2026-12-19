@@ -176,9 +176,8 @@ public static class ShellText
     /// way out of the game whether the player quit or died, so on its own it says only that the game
     /// ended - pair it with <see cref="IsQuitFarewellLine"/> to tell which.
     ///
-    /// <para>The verb is deliberately not matched. "scored" and "lost" track whether the session
-    /// netted a gain, not how it ended: the corpus has quits printing each. Keying on the verb was
-    /// tried and the wire log disproved it.</para>
+    /// <para>The verb is not matched: "scored" and "lost" follow whether the session netted a gain,
+    /// and the wire corpus has quits printing each.</para>
     ///
     /// <para>Whole-line shape rather than <c>ContainsPhrase</c>, for the same reason the farewell is:
     /// this is tested against in-game lines, where another player can say anything.</para>

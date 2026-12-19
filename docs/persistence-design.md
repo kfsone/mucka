@@ -3,12 +3,7 @@
 What Mucka writes to disk, where, and who owns the write. This is the governing document for the
 store; the code answers to it.
 
-Read `CLAUDE.md` first. Two things from it are load-bearing here and are not restated in every
-section: the AI-written corpus is not evidence (every claim below that came off a code comment has
-been re-read against the code, and the ones that are measurements carry their conditions), and there
-is no shared database - each install has its own local file, and only code travels between machines.
-
-## The shape, in one paragraph
+## The shape
 
 One SQLite file, `~/.mucka/mucka.db`. It holds the combat corpus, the raw wire log and the
 per-encounter combat logs. Everything is always on; nothing is armed by hand and no setting turns
@@ -73,34 +68,24 @@ CLAUDE.md the code is the authority where the prose is not, so a `lines` table w
 
 ### Why the wire log has no framing
 
-The wire log used to pack runs of records into one blob behind a varint framing: a `MWL1` magic, then
-per record a zigzag timestamp delta and a length-plus-direction varint, then the payload. That is
-gone. `wire` has one row per record, `ts_ms` and `direction` are columns, and `data` is the bytes and
-nothing else.
+DECISION `wire` has one row per record: `ts_ms` and `direction` are columns and `data` is the raw
+bytes. The rejected option is packing runs of records into one varint-framed blob (a `MWL1` magic,
+then per record a zigzag timestamp delta and a length-plus-direction varint, then the payload):
 
-The framing's own rationale was legibility - it argued against compression on the grounds that "a blob
-you cannot look at without writing a decoder first is a corpus in name only" - and then defeated the
-same property itself. The demonstration is one line: `SELECT data FROM batches` printed `MWL1` and
-stopped, because the fifth byte of every batch is the first record's zero timestamp delta and sqlite3
-renders a blob as a C string. Every batch in the corpus looked identical.
+- A framed blob cannot be read in `sqlite3`. `SELECT data FROM batches` printed `MWL1` and stopped,
+  because the fifth byte of every batch is the first record's zero timestamp delta and sqlite3
+  renders a blob as a C string.
+- The framing carries no redundancy, so damage that leaves the buffer parseable decodes into a
+  well-formed run of records that is not what was written: over 200,000 mutated batches, 39,789
+  decoded into silent garbage.
+- What the framing encoded is a column or is not needed. Direction and per-record arrival time are
+  columns. Read boundaries, where one read of the transport ended, are not protocol structure and
+  `MudStreamParser` handles arbitrary splits, so a replay never needed them. `seq` preserves the
+  order the records were handed over.
 
-What the framing bought, weighed honestly:
-
-- **Direction** - real, and now a column, which is strictly better than two bits inside a varint.
-- **Per-record arrival time** - real, and now a column. It was never the reason for the framing.
-- **Read boundaries** - where one read of the transport ended: TCP segmentation over telnet, and over
-  SSH whatever the shell stream had buffered when the read was made. Neither is protocol structure;
-  `MudStreamParser` handles arbitrary splits, so a replay never needed them. `seq` preserves the order
-  the records were handed over, which is the part that is evidence.
-
-What it cost, beyond legibility: the framing carries no redundancy at all, so damage that leaves the
-buffer parseable decodes into a well-formed run of records that is not what was written - over 200,000
-mutated batches, 39,789 decoded into silent garbage. `batches.records` existed as the only guard
-against that, and the guard is unnecessary once damaged bytes are just damaged bytes in one row.
-
-The price is storage: unindexed, one row per record costs about 23.5 bytes of SQLite page overhead, so
-the same measured corpus is 13.4 MB rather than 11.4 MB - 0.74 MB per play-hour against 0.63. That is
-the trade, made deliberately and in that direction.
+EVIDENCE Unindexed, one row per record costs about 23.5 bytes of SQLite page overhead, so the corpus
+measured in "Why one file" (119,921 records over 18.11 play-hours, 10-13 Sep 2026) is 13.4 MB rather
+than 11.4 MB: 0.74 MB per play-hour against 0.63.
 
 ### Why `wire` carries one index, and only that one
 
@@ -122,13 +107,12 @@ it is the table's own order - no index and no sort. A time-range question scans 
 milliseconds, on no path a human waits for. The schema policy is additive, so `CREATE INDEX` is
 there the day something needs one, justified on that day's corpus; `ix_wire_run` is that day.
 
-Two things were measured and NOT done:
+Measured and rejected:
 
-- **`WITHOUT ROWID` keyed on `(session_id, seq)`** is *worse* - 13,869,056 bytes against 13,783,040
-  for a plain rowid table, both rebuilt and vacuumed over the same rows - because SQLite's own
-  guidance is that it suits rows below about 1/20 of a page (204 bytes here) and the wire log's p90
-  is 187 with a 3,464-byte maximum. It fragments. This was expected to win and did not; the
-  measurement is recorded so it is not re-attempted from first principles.
+- **`WITHOUT ROWID` keyed on `(session_id, seq)`** is worse: 13,869,056 bytes against 13,783,040
+  for a plain rowid table, both rebuilt and vacuumed over the same rows. SQLite's own guidance is
+  that it suits rows below about 1/20 of a page (204 bytes here) and the wire log's p90 is 187 with
+  a 3,464-byte maximum. It fragments.
 - **Dropping `seq`** saves a further 299 KB, and is refused. `seq` is per-session and assigned by that
   session's own writer, so it stays gapless however many clients run; `id` is global and interleaves,
   because the operator runs two Muckas side by side. That makes `seq` the only thing that can show a
@@ -155,8 +139,6 @@ ordering is the evidence a swing, a diagnose reading and an award are attributed
 ## Why one file
 
 One database, because the logging and the combat data are one corpus and are most useful together.
-The wire log lived in a file of its own while it was being developed, which was a scaffold for that
-work and never an architectural position.
 
 The figures that bound the decision, measured 2026-09-14:
 
@@ -178,10 +160,8 @@ The figures that bound the decision, measured 2026-09-14:
 - **Blast radius is per-table, not per-file.** With one schema policy (below) nothing in the code
   drops anything, and clearing the wire log is `DELETE FROM wire` run by hand.
 
-What one file does NOT buy, stated so it is not claimed: nothing in the store joins `swings` to
-`fights`. All six views aggregate `swings` alone, and `encounter_uid` is a column and an index, not
-a join anyone runs. The join is *possible*, across those two tables and the seven encounter tables;
-that is the honest statement of the benefit.
+One file allows a join of `swings` to `fights` and the seven encounter tables, and nothing runs it:
+all six views aggregate `swings` alone, and `encounter_uid` is a column and an index.
 
 ## One owner
 
@@ -193,8 +173,8 @@ Nothing persistence-related is in the DI container; `MauiProgram.cs` registers o
 - `MuckaConnection` is `new`ed per connection attempt (in `ConnectViewModel`), and `ConnectAsync`
   has exactly one call site, on a freshly constructed instance. So one
   `MuckaConnection` is one `mucka_runs` row, and store lifetime is one connection - not one app run.
-  A LOGIN is a separate thing again: `persona_sessions`, opened on game-mode entry, and what every
-  fact table keys to.
+  A LOGIN is a separate thing again: `persona_sessions`, opened on game-mode entry and closed on exit
+  by `PersonaSessionTracker`, and what every fact table keys to.
 - Inside a game, the two readers are `FightHistoryStore.LoadAsync` and the swing ledger's warm-up
   (`SwingLedger.WarmCore`), both fired from `MuckaConnection` and both opening their own short-lived
   connection.
@@ -271,11 +251,10 @@ timeout produced no error in three seconds, and with a 1 s command timeout the t
 ended in the fault after about three seconds.
 
 **One failure policy, not two.** A row that throws faults the store; there is no per-row catch that
-reports and carries on with the batch. That reads as resilience and is not: with one arbiter, the
-only two things that make a row throw are a dead database and a schema bug, and swallowing either
-produces an error per row forever with nothing that ever says the recording has stopped being
-trustworthy. Tested - drop `wire` out from under a live writer and the store
-must go faulted rather than writing an error line per record for the rest of the session.
+reports and carries on with the batch. With one arbiter the only two things that make a row throw are
+a dead database and a schema bug, and swallowing either produces an error per row for the rest of
+the session with nothing saying the recording has stopped being trustworthy. Tested: dropping `wire`
+out from under a live writer must fault the store rather than write an error line per record.
 
 ### What the per-encounter drains become
 
@@ -292,7 +271,8 @@ writer never block each other; a crash mid-write rolls back to the last commit),
 `synchronous=NORMAL` (one fsync per checkpoint rather than per commit; the exposure is the last
 transaction or two), `foreign_keys=ON`.
 
-`busy_timeout` is `MuckaDb.BusyTimeoutMs`, set on every connection by `MuckaDb.SetBusyTimeout`. It
+`busy_timeout` is `MuckaDb.BusyTimeoutMs`, set by `MuckaDb.SetBusyTimeout` on every connection
+`MuckaDb` opens; `WireHeal`, `WireTrim` and `DatabaseVacuum` set 10000 ms on their own connections. It
 does not arbitrate between two client writers - there is one - it covers a reader (a warm-up query,
 or an offline tool) overlapping the writer, and any second instance of the client the operator
 happens to start. The writer's wait is the policy in "A locked database is retried" above.
@@ -694,7 +674,7 @@ run passes the same gate with just those gone. Restore (`WireTrim.Revert`) puts 
 Flush deletes the whole trim backup: `WireTrim.Expire` at an age of 0, which ages a row by
 `trimmed_ms`, not by the row's own time, which is old by construction.
 
-**What `$trimdb unwrap` left.** A file that `$trimdb unwrap` went over holds, in `trimmed` under the
+**What the retired `$trimdb unwrap` left.** A file the command went over holds, in `trimmed` under the
 reason `unwrap` (`WireTrim.ReasonUnwrap`), the original bytes of rows that are still in `wire` with
 new ones. Restore writes those bytes back over the row, and a row whose id has been taken by another
 since is skipped; Flush removes them with the probe rows. Nothing files rows under that reason.
@@ -746,9 +726,11 @@ which also opens during a game.
 ## Paths, and what the store is allowed to assume
 
 `MuckaPaths` is the single data-directory resolver: `~/.mucka` on Windows,
-`FileSystem.AppDataDirectory` elsewhere, plus the database path inside it. **Nothing hardcodes a
-Windows path, and nothing may start.** `MuckaDb` is the one schema file, and there is one
-`DefaultFileName`.
+`FileSystem.AppDataDirectory` elsewhere, plus the database path inside it. `MuckaDb` is the one
+schema file, and there is one `DefaultFileName`.
+
+RULE No code hardcodes a Windows path; `MuckaPaths` resolves every data path.
+enforced_by: none: judgement
 
 ### Android writes to app data, not to the cache
 

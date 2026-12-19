@@ -444,8 +444,8 @@ public class GameLineAnalyzerTests
 
     /// <summary>
     /// Speech never feeds a stat. The player can say anything, including the exact prose of a hit
-    /// line or a save line; both used to land. (The column-0 patterns are reached only by a wrapped
-    /// row - see the next test.)
+    /// line or a save line. (The column-0 patterns are reached only by a wrapped row - see the next
+    /// test.)
     /// </summary>
     [Theory]
     [InlineData("(5/100)")]
@@ -590,7 +590,7 @@ public class GameLineAnalyzerTests
 
     /// <summary>The positive control for the two negatives above: the same shape, in bounds,
     /// behind the same verb, does match. Without it "does not match" could be true because the
-    /// arrange never reaches the pattern at all, which is exactly how those two used to pass.</summary>
+    /// arrange never reaches the pattern at all.</summary>
     [Fact]
     public void DreamwordLine_FourteenLowercaseLetters_StillMatches()
     {

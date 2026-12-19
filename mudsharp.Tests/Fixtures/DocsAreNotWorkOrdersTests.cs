@@ -24,12 +24,11 @@ namespace MudSharp.Tests.Fixtures;
 ///
 /// <para><b>What is deliberately NOT gated: bare future tense.</b> "will be", "we will" and "later"
 /// were considered and rejected - they have legitimate present-tense uses in a rule about what the
-/// system does under a condition that has not arisen yet. Two in this corpus: "it must exist, and
-/// it will be seen" (the overflow row is reachable in ordinary play) and "if the rail costs even
-/// 1 ms of input latency it will be switched off" (an operator's standing condition). Gating those
-/// would make the test noise, and a gate that is routinely worked around stops being a gate. Bare
-/// "not yet" is out for the same reason: "the guide's weapons page, not yet transcribed" is a fact
-/// about somebody else's document. The forms below name a STAGE, a MIGRATION STEP or an unbuilt
+/// system does under a condition that has not arisen yet, such as an operator's standing condition
+/// ("if X costs input latency it will be switched off"). Gating those would make the test noise,
+/// and a gate that is routinely worked around stops being a gate. Bare "not yet" is out for the
+/// same reason: "the guide's weapons page, not yet transcribed" is a fact about somebody else's
+/// document. The forms below name a STAGE, a MIGRATION STEP or an unbuilt
 /// piece of OUR OWN system, which no present-tense description of a shipped thing needs.</para>
 /// </summary>
 public class DocsAreNotWorkOrdersTests
@@ -41,7 +40,7 @@ public class DocsAreNotWorkOrdersTests
     private static readonly string[] WorkOrderMarkers =
     [
         // Staging language: the doc is narrating a plan's slices.
-        // "in a later" was tried and rejected: "case 8 in a later one" means a later CAPTURE.
+        // "in a later" is not a marker: "case 8 in a later one" means a later CAPTURE.
         "this stage", "that stage", "next stage", "later stage", "a stage of its own",
         "stage brief",
         // Leftovers a landed commit was supposed to take with it.

@@ -9,9 +9,8 @@ ASCII only in code. Every glyph is drawn as an `SKPath`, never a font character.
    window, out of scope here.
 2. **Bottom-focused.** The player's gaze rests at bottom-center (input box + newest text).
    Live content clusters at the **bottom** of the rail; empty space goes at the top.
-3. **Nothing moves.** Fixed reserved slots, car-dashboard style. Indicators change state in
-   place - lit, unlit, colour, intensity. No flow layout, no growing or shrinking elements
-   during a fight.
+3. **Nothing moves.** Fixed reserved slots. Indicators change state in place - lit, unlit,
+   colour, intensity. No flow layout, no growing or shrinking elements during a fight.
 4. **Alarms are seen; information is read.** Combat is a waiting/analysis game with time to
    look, so the rail may be dense. But anything time-critical must work without reading.
 5. **Never render "unknown" the same as "zero".**
@@ -74,12 +73,11 @@ NPCs:
 | 6 | 1 |
 | **7** | **1** |
 
-The maximum observed is **7**, verified against the raw event stream and not only the state
+The maximum observed is 7, verified against the raw event stream and not only the state
 machine. Twelve encounters have peaked at 5 or more.
 
-The slot cap is 8, so at 7 live opponents there is one creature of margin before live
-participants alone fill it and `RosterPlan.HiddenLiveCount` goes nonzero in ordinary play.
-Overflow is not a rare pathological case - it must exist, and it will be seen.
+`ParticipantRoster.MaxRows` (8) is the slot cap, one above the observed maximum, so
+`RosterPlan.HiddenLiveCount` goes above zero in ordinary play and the overflow row is drawn.
 
 ## 4. Opponent slot contents
 
@@ -518,20 +516,21 @@ than by claiming a cause.
 
 | stamina (plain bands) | panel | what the player should be doing |
 |---|---|---|
-| above 30 | nothing | |
-| 30 down to 27 | amber trim: a 7px band of light around the panel's inside edge, slow and dim | planning the exit |
-| 26 down to 21 | the trim, and the whole panel glowing behind the tiles, redder, brighter and faster each step | planning the exit, seriously |
-| 20 and below | full red pulse across the panel | the exit typed and ready to send |
+| above `StaminaGlow.AmberStamina` (30) | nothing | |
+| 30 down to 27 (levels below `StaminaGlow.WholePanelFromLevel`) | amber trim: a band of light (`CombatPanelTrim`'s `StrokeThickness`) around the panel's inside edge, slow and dim | planning the exit |
+| 26 down to 21 (levels from `StaminaGlow.WholePanelFromLevel` to `StaminaGlow.Steps`) | the trim, and the whole panel glowing behind the tiles, redder, brighter and faster each step | planning the exit, seriously |
+| `StaminaGlow.RedStamina` (20) and below | full red pulse across the panel | the exit typed and ready to send |
 
-Five amber steps share the span between the bands; from the middle step (`WholePanelFromLevel`) the
-whole panel glows as well as the trim. **The bands move up in a fight with a big hitter**: red at
-one more than the largest single blow a *live* creature has landed (one more of those kills), amber
-at one more than twice it (two more kill), whenever those are higher than 20 and 30. Something that
-has hit for 39 makes the red due at 40 and the amber at 79. A creature that has fallen or fled no
-longer counts, and **out of combat there are no hits to worry about**: the bands are 30 and 20. The
-bands are absolute stamina, never a fraction of the maximum: incoming damage does not scale with the
-player's stats (dexterity moves accuracy and avoidance, not the size of a blow), so a 120-stamina
-player is in the same danger at 20 as a 40-stamina one.
+`StaminaGlow.Steps` amber steps share the span between the bands; from the middle step
+(`StaminaGlow.WholePanelFromLevel`) the whole panel glows as well as the trim. The bands move up in a
+fight with a big hitter: red at one more than the largest single blow a live creature has landed (one
+more of those kills), amber at one more than twice it (two more kill), whenever those are higher than
+`StaminaGlow.RedStamina` and `StaminaGlow.AmberStamina`. Something that has hit for 39 makes the red
+due at 40 and the amber at 79. A creature that has fallen or fled no longer counts, and out of combat
+there are no hits to worry about: the bands are `StaminaGlow.AmberStamina` and
+`StaminaGlow.RedStamina`. The bands are absolute stamina, never a fraction of the maximum: incoming
+damage does not scale with the player's stats (dexterity moves accuracy and avoidance, not the size of
+a blow), so a 120-stamina player is in the same danger at the red band as a 40-stamina one.
 
 It is not driven by the survival projection: the projection promotes at "under 15 seconds to die",
 which against an ordinary zombie is true from about 30 stamina - amber territory, not red. The

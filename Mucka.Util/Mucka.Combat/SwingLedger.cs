@@ -404,10 +404,8 @@ public sealed class SwingLedger
         {
             if (_encounterJustOpened)
             {
-                // Resolve the pending-weapon latch against the tracker's own stamp for this line. An
-                // equip more than a few seconds old says nothing about the fight starting now: MUD2's
-                // wielded weapon is per-fight, dropped at fight end, and `wield` is refused outside
-                // one - carrying a stale line forward would invent an armed fight.
+                // Resolves the pending weapon against the tracker's own stamp for this line: an equip
+                // older than PendingWeaponWindow is dropped, not carried into the fight.
                 _encounterJustOpened = false;
                 if (_currentWeapon is not null && combatEvent.TimestampUtc - _currentWeaponUtc > PendingWeaponWindow)
                     _currentWeapon = null;

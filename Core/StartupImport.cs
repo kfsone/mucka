@@ -16,7 +16,7 @@ internal static class StartupImport
     /// <summary>The outcome, or null when no import was asked for.</summary>
     internal static DatabaseImportOutcome? RunIfRequested()
     {
-        if (CommandLineArgs.Current.ImportPath is not { } path)
+        if (LaunchArgs.Current.ImportPath is not { } path)
             return null;
 
         try

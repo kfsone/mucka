@@ -247,7 +247,7 @@ public sealed class PlayerOpponentTests
         Assert.Empty(Unseen(seen).Parked);
     }
 
-    // ---- Verbatim from 2026-10-08 (run 271) --------------------------------------------------
+    // ---- Verbatim from run 271 (2026-10-08) --------------------------------------------------
 
     private static StyledLine FightEndLine(string text) =>
         CombatWire.Line(text, LineKind.FightEnd);

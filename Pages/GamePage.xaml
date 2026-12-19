@@ -893,7 +893,7 @@
                 <Border.GestureRecognizers>
                     <TapGestureRecognizer Tapped="OnScrollbackBarTapped"/>
                 </Border.GestureRecognizers>
-                <Label Text="SCROLLBACK &#x2014; Esc or click to return to live"
+                <Label Text="Scrolled back. Press Esc or click to return."
                        TextColor="#F9F1A5" FontSize="{core:ScaledFont 12}"
                        HorizontalOptions="Center" VerticalOptions="Center"
                        FontFamily="{OnPlatform WinUI='Cascadia Mono', MacCatalyst='Cascadia Mono', iOS='Cascadia Mono', Default='monospace'}"/>
@@ -1603,7 +1603,7 @@
                         <Label.FormattedText>
                             <FormattedString>
                                 <Span Text="$help" TextColor="#58a6ff"/>
-                                <Span Text="  List the client commands ($fkeys, $f&lt;n&gt;, ...)" TextColor="#888888"/>
+                                <Span Text="  List Mucka's own commands ($fkeys, $f&lt;n&gt;, ...)" TextColor="#888888"/>
                             </FormattedString>
                         </Label.FormattedText>
                     </Label>
@@ -1630,14 +1630,10 @@
                         <Label.FormattedText>
                             <FormattedString>
                                 <Span Text="$$ / ^^" TextColor="#58a6ff"/>
-                                <Span Text="  Doubled sigil sends a literal $ or ^ (no interpolation)" TextColor="#888888"/>
+                                <Span Text="  Send a literal $ or ^" TextColor="#888888"/>
                             </FormattedString>
                         </Label.FormattedText>
                     </Label>
-
-                    <BoxView Color="#2d333b" HeightRequest="1" Margin="0,8"/>
-
-                    <Label Text="WORK IN PROGRESS" TextColor="#e3b341" FontSize="{core:ScaledFont 11}" FontAttributes="Bold"/>
 
                 </VerticalStackLayout>
                 </ScrollView>

@@ -247,10 +247,9 @@ public enum CombatEventKind
     /// time and there is nothing to act on. Parsed purely so the line is accounted for rather than
     /// silently unrecognised.</summary>
     LifeConcluding,
-    /// <summary>"You cannot use the X to fight now!" - the wield refusal. Fires both when the weapon
-    /// has just broken and when MUD2 refuses the wield outright because effective strength (itself
-    /// reduced by carried weight and by low stamina) is below the hidden threshold for that weapon.
-    /// The second case is the ONLY direct evidence of that gate the game emits.</summary>
+    /// <summary>"You cannot use the X to fight now!" - the wield refusal, carrying the weapon name.
+    /// Raised for an uncoded line of that shape; consumers treat the weapon as not in play, as for
+    /// <see cref="WeaponBroke"/>.</summary>
     WeaponUnusable,
 
     /// <summary>

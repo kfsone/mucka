@@ -5,10 +5,10 @@ namespace Mucka.Pages;
 /// The platform adapter behind <see cref="Mucka.Input.IInputSurface"/>: the ONE place in the
 /// application permitted to name the native command-input control for text operations.
 ///
-/// <para><b>This file is the breach in the wall, deliberately and minimally.</b> Everything else
-/// about the command box lives in Mucka.Input, which has no platform types at all and therefore
-/// cannot touch a <c>TextBox</c> even by accident. Something has to bridge that gap; this is it, and
-/// it is four one-line members long so that there is nowhere in it for a mistake to hide.</para>
+/// <para><b>This file is the one bridge across the Mucka.Input assembly boundary, kept minimal.</b>
+/// Everything else about the command box lives in Mucka.Input, which has no platform types at all and
+/// therefore cannot touch a <c>TextBox</c> even by accident. This adapter is four one-line members
+/// long.</para>
 ///
 /// <para><b>Rules for this file:</b> each member is a direct property get/set and nothing else. No
 /// measuring, no <c>UpdateLayout</c>, no scrolling, no scheduling, no conditionals beyond a null

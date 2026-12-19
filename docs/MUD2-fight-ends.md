@@ -5,12 +5,12 @@ outcome names (`U` = you, `C` = creature).
 
 ## The rule
 
-**Every end prints inside a single frame -- one prompt to the next -- always.**
+EVIDENCE In every capture of the cases below, the fight end prints inside one frame, prompt to
+prompt.
 
-That guarantee is the whole design. It is why `CombatTracker` needs no timer, no idle window and no
-"lull" state to decide a fight is over: the terminator is never separated from its fight by a frame
-boundary, so what the frame says is the complete answer. A fight not ended by a line in the frame
-really is still running.
+DECISION `CombatTracker` ends a fight on an ending line in the frame. Rejected: a timer, an idle
+window and a "lull" state. The terminator is not separated from its fight by a frame boundary, so a
+fight with no ending line in the frame is still running.
 
 | # | Case | Line | Scope | `FightOutcome` |
 |---|------|------|-------|----------------|
@@ -49,12 +49,11 @@ The rat 20 is snarling at you aggressively.   <- new fight; if rat21 was the las
 
 ## Case 8: you lose the creature (`NoMore`)
 
-**The name is the owner's, and the reasoning with it.** This is not losing a *fight* -- "Lost" alone
-reads that way, and it is the opposite of what happened. You lost the *creature*: it stopped being
-available to fight, and to kill, and (on the evidence so far) credited you nothing. `Died` was too
-narrow for the family and collides with the player's own death. Do not confuse it with `EndOther`,
-which comes from the same "no longer" sentence but only means MUD2 stopped a fight without saying
-why -- there the creature may be standing right in front of you.
+DECISION (operator) `NoMore` names what the player lost: the creature stopped being available to
+fight and to kill, and on the evidence so far credited the player nothing. Rejected: "Lost", which
+reads as losing the fight, and `Died`, which is too narrow for the family and collides with the
+player's own death. `EndOther` is a different outcome from the same "no longer" sentence: MUD2 stopped
+a fight without saying why, and the creature may be standing in front of the player.
 
 **One member observed, more expected.** Poison is the observed one, below. The outcome is named for
 what the player lost rather than for how it happened: the regex matches `The X drops dead,

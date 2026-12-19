@@ -18,11 +18,9 @@ namespace Mucka.Store;
 /// write. Exactly one thread reads, batching whatever is queued into one transaction. This is Invariant
 /// #1 at the storage layer.</para>
 ///
-/// <para><b>The queue is unbounded.</b> The bound it used to have defended against a writer wedged
-/// behind SQLite's own lock, which was a real failure when four writers shared the file; with one
-/// writer there is no such lock to lose. What is left is a stalled disk, and at the measured average
-/// wire rate of 0.156 KB/s (13 sessions, 18.11 play-hours, 10-13 Sep 2026) an hour of total write
-/// stall is about half a megabyte of backlog.</para>
+/// <para>The queue is unbounded (docs/persistence-design.md, "Unbounded, not bounded"). EVIDENCE: the
+/// average wire rate is 0.156 KB/s (13 sessions, 18.11 play-hours, 10-13 Sep 2026), so an hour of total
+/// write stall is about half a megabyte of backlog.</para>
 ///
 /// <para><b>A dead writer stops accepting.</b> If the task falls over - the disk fills, the file is
 /// deleted underneath it - <see cref="IsFaulted"/> is set, whatever is queued is discarded and
@@ -144,10 +142,9 @@ public sealed class MuckaStore : IDisposable
     /// recorded until the next login carries. Null if the store is faulted or the insert fails; a
     /// recording gap is preferable to taking the connection down.
     ///
-    /// <para><b>Its own short-lived connection, not the writer's.</b> The id has to come back
-    /// immediately so rows can be stamped with it, and the writer's connection is deliberately not
-    /// reachable from outside the drain loop - see the constructor. This runs once per login, not on
-    /// any hot path, and WAL plus the 5-second busy timeout cover the overlap with the writer.</para>
+    /// <para>Uses its own short-lived connection: the writer's connection is not reachable outside the
+    /// drain loop (see the constructor) and the id is needed immediately. Runs once per login; WAL and
+    /// <see cref="MuckaDb.BusyTimeoutMs"/> cover the overlap with the writer.</para>
     /// </summary>
     public long? BeginPersonaSession(long startedMs, string? host)
     {
@@ -226,8 +223,8 @@ public sealed class MuckaStore : IDisposable
     /// alive, and so may one of this account on another host. A store with no account id (a login typed
     /// by hand) closes nothing.</para>
     ///
-    /// <para>The end is the run's own last wire record, never the new login's time: the gap between the
-    /// two is exactly the stretch nobody recorded. A run with no wire at all ends at its start.</para>
+    /// <para>The end is the run's own last wire record, not the new login's time: the gap between the
+    /// two is unrecorded. A run with no wire ends at its start.</para>
     ///
     /// <para>Its own short-lived connection, in two steps: the last-record scan of <c>wire</c>, which has
     /// no index on its run, reads without holding the write lock, and only the small UPDATEs write.
@@ -404,12 +401,10 @@ public sealed class MuckaStore : IDisposable
     /// database is locked, up to <see cref="StoreWriterPolicy.MaxAttempts"/> attempts.
     ///
     /// <para><b>A row that throws takes the store down with it</b>, through <see cref="Drain"/>'s
-    /// handler: one failure policy, not two. The writers this replaced caught per row and carried on,
-    /// which reads as resilience and is not - with one arbiter the only two things that make a row
-    /// throw are a dead database and a schema bug, and swallowing either produces an error per row
-    /// forever with nothing that ever says the recording has stopped being trustworthy. Faulting
-    /// reports once, to the terminal, at the moment it happens. A locked database is neither: the
-    /// batch is kept and retried (<see cref="IsLocked"/>).</para>
+    /// handler: one failure policy. Catching per row and carrying on would produce an error per row
+    /// with nothing saying the recording has stopped being trustworthy. Faulting reports once, to the
+    /// terminal, at the moment it happens. A locked database is not a row failure: the batch is kept
+    /// and retried (<see cref="IsLocked"/>).</para>
     /// </summary>
     private void WriteBatch(ChannelReader<IStoreRow> reader)
     {

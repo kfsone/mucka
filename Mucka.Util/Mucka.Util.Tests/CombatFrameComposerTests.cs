@@ -99,8 +99,8 @@ public sealed class CombatFrameComposerTests
     /// A creature that hits for 30, against a player at 60: two of its blows from dead, so amber - not
     /// red - at a stamina the player would call healthy.
     ///
-    /// <para>The average-damage "two hits left" count used to force red here; the max-blow bands
-    /// replaced it, so the average alone no longer reaches the red.</para>
+    /// <para>The red band comes from the largest blow, not the average-damage "two hits left" count, so
+    /// the average alone does not reach the red.</para>
     /// </summary>
     [Fact]
     public void Glow_TwoOfTheLargestBlowsFromDead_IsAmber()
@@ -122,7 +122,7 @@ public sealed class CombatFrameComposerTests
         Assert.Equal(StaminaGlow.Red, frame.GlowLevel);
     }
 
-    /// <summary>The average-damage count no longer forces the red on its own: with no measured largest
+    /// <summary>The average-damage count does not force the red on its own: with no measured largest
     /// blow, a healthy 60 is not lit at all.</summary>
     [Fact]
     public void Glow_TheAverageHitsLeftCountAloneDoesNotLightIt()

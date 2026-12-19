@@ -6,20 +6,12 @@ using Mucka.ViewModels;
 namespace Mucka.Behaviors;
 
 /// <summary>
-/// Dims a side-panel section toward 70% when its data goes stale, via a WinUI compositor opacity
-/// animation (render/GPU thread - never touches the UI thread or typing). Restarted on every
-/// refresh through <see cref="SidePanelViewModel"/>'s FewRefreshed/FeiRefreshed events.
-///
-/// The stale threshold is RELATIVE to the configured FES update interval, not a fixed time:
-/// FEW/FEI refresh on that heartbeat, so a fixed delay would falsely dim every cycle at long
-/// intervals. We hold full-bright for ~1.5x the interval - so a normal on-time refresh resets
-/// before any dimming, and the dim only appears when an expected update is genuinely late. When
-/// the heartbeat is disabled (interval 0) staleness is meaningless, so we never dim.
-///
-/// On a Mac the same fade is a Core Animation opacity animation (<c>MacLayerFade</c>), which
-/// the render server carries out - also off the UI thread.
-///
-/// Set <see cref="Source"/> to "Few" (Online) or "Fei" (Here/Carrying). No-op on Android.
+/// Dims a side-panel section when its data goes stale, using a compositor opacity animation
+/// (off the UI thread; Invariant #1). Restarted by <see cref="SidePanelViewModel"/>'s
+/// FewRefreshed/FeiRefreshed events. The delay before dimming is a multiple of the configured FES
+/// update interval; no dimming when the interval is 0. On a Mac the fade is a Core Animation
+/// opacity animation (<c>MacLayerFade</c>). Set <see cref="Source"/> to "Few" (Online) or "Fei"
+/// (Here/Carrying). No-op on Android.
 /// </summary>
 public sealed class StaleDimBehavior : Behavior<View>
 {
@@ -27,6 +19,15 @@ public sealed class StaleDimBehavior : Behavior<View>
     public string Source { get; set; } = "";
 
 #if DESKTOP
+    /// <summary>Hold-bright delay, in multiples of the FES update interval.</summary>
+    private const double DelayIntervals = 1.5;
+
+    /// <summary>Opacity a stale section fades to.</summary>
+    private const float StaleOpacity = 0.70f;
+
+    /// <summary>Duration of the fade to <see cref="StaleOpacity"/>.</summary>
+    private const double FadeSeconds = 4;
+
     private View? _view;
     private SidePanelViewModel? _sp;
 #if MACCATALYST
@@ -69,7 +70,7 @@ public sealed class StaleDimBehavior : Behavior<View>
             if (Source == "Few") _sp.FewRefreshed += RestartDim;
             else if (Source == "Fei") _sp.FeiRefreshed += RestartDim;
         }
-        RestartDim();   // begin the countdown with the data we already have
+        RestartDim();   // start the countdown from the data already shown
     }
 
     private void OnUnloaded(object? sender, EventArgs e) => Unsubscribe();
@@ -96,17 +97,16 @@ public sealed class StaleDimBehavior : Behavior<View>
             MacLayerFade.Set(ui, 1f);
             return;
         }
-        // Bright for ~1.5 intervals, then 4 seconds down to 70%; a refresh restarts it from bright.
-        MacLayerFade.Animate(ui, 1f, 0.70f, seconds: 4, delaySeconds: interval * 1.5);
+        MacLayerFade.Animate(ui, 1f, StaleOpacity, seconds: FadeSeconds, delaySeconds: interval * DelayIntervals);
 #else
         if (_view?.Handler?.PlatformView is not Microsoft.UI.Xaml.UIElement el) return;
         var visual = ElementCompositionPreview.GetElementVisual(el);
 
-        // Interval drives the threshold; read it live so a config change takes effect next refresh.
+        // The interval is read on each restart, so a config change applies at the next refresh.
         int freq = (_view.BindingContext as GameViewModel)?.StatUpdateFrequency ?? 0;
         if (freq <= 0)
         {
-            // Heartbeat disabled -> no staleness concept. Cancel any dim, stay full-bright.
+            // Heartbeat disabled: cancel any dim.
             visual.StopAnimation("Opacity");
             visual.Opacity = 1.0f;
             return;
@@ -115,14 +115,12 @@ public sealed class StaleDimBehavior : Behavior<View>
         var c = visual.Compositor;
         var dim = c.CreateScalarKeyFrameAnimation();
         dim.Target = "Opacity";
-        // Hold bright for ~1.5 intervals (a normal on-time refresh resets us before this elapses),
-        // then ease to 70%. SetInitialValueBeforeDelay pins opacity to the first keyframe (1.0)
-        // during the delay, so a refresh snaps the section back to full-bright immediately.
-        dim.DelayTime = TimeSpan.FromSeconds(freq * 1.5);
+        // SetInitialValueBeforeDelay holds the first keyframe during the delay.
+        dim.DelayTime = TimeSpan.FromSeconds(freq * DelayIntervals);
         dim.DelayBehavior = Microsoft.UI.Composition.AnimationDelayBehavior.SetInitialValueBeforeDelay;
         dim.InsertKeyFrame(0f, 1.0f);
-        dim.InsertKeyFrame(1f, 0.70f);
-        dim.Duration = TimeSpan.FromSeconds(4);
+        dim.InsertKeyFrame(1f, StaleOpacity);
+        dim.Duration = TimeSpan.FromSeconds(FadeSeconds);
         visual.StartAnimation("Opacity", dim);
 #endif
     }

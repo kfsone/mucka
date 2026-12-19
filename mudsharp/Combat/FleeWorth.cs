@@ -3,11 +3,9 @@ namespace MudSharp.Combat;
 /// <summary>
 /// What leaving a fight costs, from MUD2's own arithmetic.
 ///
-/// <para><b>This is Bartle's formula, supplied by him directly</b> by email,
-/// with his caveat: "I haven't checked any of this by plugging in numbers, so it could well be wrong".
-/// It is the rule, not a fit; the corpus is used only to confirm it. That is why this class may exist
-/// where the estimator before it was deleted: the pill prints a price when the price is known and
-/// nothing when it is not.</para>
+/// <para>Bartle's formula, from his email (docs/MUD2-flee-cost.md), with his caveat: "I haven't
+/// checked any of this by plugging in numbers, so it could well be wrong". The corpus confirms it;
+/// nothing is fitted. The pill prints a price when it is known and nothing otherwise.</para>
 ///
 /// <code>
 ///   pct       = 100 * stamina / maxStamina
@@ -18,23 +16,24 @@ namespace MudSharp.Combat;
 ///   cost      = 2/9 * fleeworth
 /// </code>
 ///
-/// <para><b>Evidence</b>, all from <c>~/.mucka/combat/mucka.db</c>. <c>score_events</c> (the signed
-/// fall; <c>total - delta</c> is the score before it) began on 2026-09-05; before that the only
-/// instrument is a fight's own <c>score_at_start</c>/<c>score_at_end</c>, which is exact when nothing
-/// else moved the score during the fight and noise otherwise.</para>
+/// <para>EVIDENCE: the fight ids below are from <c>~/.mucka/combat/mucka.db</c>;
+/// <c>~/.mucka/mucka.db</c> holds none of them. <c>score_events</c> holds the signed
+/// fall (<c>total - delta</c> is the score before it); fights from before it existed have only a
+/// fight's own <c>score_at_start</c>/<c>score_at_end</c>, which is exact when nothing else moved the
+/// score during the fight and noise otherwise.</para>
 /// <list type="bullet">
-/// <item><b>Every flight with a recorded score fall replays exactly</b> -
-/// <c>FleeWorthTests.RecordedFlights</c>, bands d=1, 4 and 8. Band d=2 has one sample, from before
+/// <item>Every flight with a recorded score fall replays exactly
+/// (<c>FleeWorthTests.RecordedFlights</c>, bands d=1, 4 and 8). Band d=2 has one sample, from before
 /// <c>score_events</c>: fight 631, 92/115 stamina, 74,824 to 68,140 = 6,684 exactly.</item>
-/// <item><b>The threshold is a PERCENTAGE:</b> fight 2162, stamina 6 of 82 (7.3%), was charged 26;
-/// fight 1126, a failed flee at 6 of 120 (5.0%), left the score at 93,823. Same absolute 6.</item>
-/// <item><b>A free flight is SILENT</b> - no <c>-0</c> line. Only one sub-6% flight falls inside the
-/// <c>score_events</c> era (fight 2160, 2 of 82) and it produced no score event; the pre-era sub-6%
+/// <item>The threshold is a percentage: fight 2162, stamina 6 of 82 (7.3%), was charged 26; fight
+/// 1126, a failed flee at 6 of 120 (5.0%), left the score at 93,823. Same absolute 6.</item>
+/// <item>A free flight prints no <c>-0</c> line. Only one sub-6% flight falls inside the
+/// <c>score_events</c> era (fight 2160, 2 of 82) and it produced no score event; the earlier sub-6%
 /// flights all had rises during the fight, so they say nothing either way.</item>
-/// <item><b>Strict at 6:</b> Bartle's wording is "&lt; 6". The corpus has one flee at exactly 6.0%
-/// (fight 112, pre-era) and its score did fall, but by an amount the fight-start score cannot
-/// confirm, so this rests on his wording.</item>
-/// <item><b>Truncated, not rounded:</b> every recorded cost is the floor (573.4 to 573, 285.7 to 285).
+/// <item>Strict at 6: Bartle's wording is "&lt; 6". The corpus has one flee at exactly 6.0% (fight
+/// 112, before <c>score_events</c>) and its score did fall, but by an amount the fight-start score
+/// cannot confirm, so this rests on his wording.</item>
+/// <item>Truncated, not rounded: every recorded cost is the floor (573.4 to 573, 285.7 to 285).
 /// Written in floating point; every sample also reproduces under integer division at each step, so
 /// the corpus does not say which MUD2 does.</item>
 /// </list>
@@ -57,12 +56,11 @@ public static class FleeWorth
     };
 
     /// <summary>
-    /// What it would cost <paramref name="points"/> to leave right now, or null when an input is
-    /// missing. Null is not zero: zero means MUD2 will let this flight go free, which is worth printing;
-    /// null means we do not know, which must print nothing.
+    /// What it would cost <paramref name="points"/> to leave now, or null when an input is missing.
+    /// Zero means the flight is free; null means unknown.
     /// </summary>
-    /// <param name="points">Score BEFORE the deduction - the charge is printed ahead of the flee
-    /// line, so this is simply the current score.</param>
+    /// <param name="points">Score before the deduction; the charge line precedes the flee line, so
+    /// this is the current score.</param>
     /// <param name="stamina">Current stamina.</param>
     /// <param name="maxStamina">Maximum stamina - MUD2's maximum, which a potion can raise past 100.</param>
     public static int? Cost(int? points, int? stamina, int? maxStamina)

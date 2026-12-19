@@ -20,14 +20,8 @@ public partial class App : MauiWinUIApplication
 
 	private static void OnWinUIUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
 	{
-		try
-		{
-			var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mucka-crash.txt");
-			System.IO.File.AppendAllText(path,
-				$"{DateTimeOffset.Now:o}  [WinUI3 UnhandledException]\n{e.Exception}\n\n");
-		}
-		catch { }
 		e.Handled = true; // prevent 0xc000027b process termination
+		Mucka.Core.CrashLog.Write("WinUI3 UnhandledException", e.Exception ?? new InvalidOperationException(e.Message));
 	}
 }
 

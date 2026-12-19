@@ -9,7 +9,7 @@ namespace Mucka.Util.Tests;
 /// someone else's machine keeps every fact row older than the first record in its wire log.
 ///
 /// <para>The script is executed directly against a file built by running every script before
-/// <c>0006_uids.sql</c>, with rows seeded first that the script used to remove.</para>
+/// <c>0006_uids.sql</c>, with rows seeded first that no login owns and that predate any wire record.</para>
 /// </summary>
 public sealed class MigrationZeroZeroFourDeletesNothingTests
 {

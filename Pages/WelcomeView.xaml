@@ -53,10 +53,10 @@
                            TextColor="White"
                            FontAttributes="Bold"
                            FontSize="{core:ScaledFont 15}" />
-                    <Label Text="You can look around MUD2 as a guest, without an account."
+                    <Label Text="Try MUD2 as a guest. No account needed."
                            TextColor="#c9d1d9"
                            FontSize="{core:ScaledFont 13}" />
-                    <Button Text="Look around as a guest"
+                    <Button Text="Try as a guest"
                             BackgroundColor="Transparent"
                             TextColor="#58a6ff"
                             Padding="0"

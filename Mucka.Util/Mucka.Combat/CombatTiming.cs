@@ -1,8 +1,7 @@
 namespace Mucka.Combat;
 
 /// <summary>
-/// Timing constants shared across the combat-tracking classes, hoisted so the classes that used to
-/// each carry their own copy can no longer independently drift.
+/// Combat timing constants and tick-lattice arithmetic shared by the combat classes.
 /// </summary>
 public static class CombatTiming
 {
@@ -24,22 +23,15 @@ public static class CombatTiming
     /// Milliseconds from <paramref name="nowUtc"/> to the next tick boundary on the lattice defined by
     /// <paramref name="anchorUtc"/>.
     ///
-    /// <para><b>One implementation, on purpose.</b> Both renderings of the tick - the bar
-    /// (<c>Mucka.Rendering.TickSweep</c>) and the click
-    /// (<c>Mucka.Audio.CombatMetronome</c>) - locate the rollover through this method and
-    /// nothing else, so the two cannot independently drift out of agreement.</para>
-    ///
-    /// <para>Returns a full tick, never zero, when <paramref name="nowUtc"/> lands exactly on a
-    /// boundary: the question is "how long until the NEXT one", and a bar told it has 0 ms left would
-    /// restart from empty while a click told the same would fire immediately on a rollover it has
-    /// already marked.</para>
+    /// <para>The bar (<c>Mucka.Rendering.TickSweep</c>) and the click (<c>Mucka.Audio.CombatMetronome</c>)
+    /// locate the rollover through this method. Returns a full tick, not zero, when
+    /// <paramref name="nowUtc"/> is on a boundary.</para>
     /// </summary>
     public static double MillisecondsToNextBoundary(DateTime anchorUtc, DateTime nowUtc)
     {
         var intoCycle = (nowUtc - anchorUtc).TotalMilliseconds % TickMilliseconds;
-        // A negative modulo happens whenever now precedes the anchor, which is not a hypothetical: the
-        // anchor is a feed-thread timestamp and the caller reads its own clock after a dispatch hop, so
-        // a few ms of inversion is normal at the moment a fight's phase first arrives.
+        // Negative when now precedes the anchor: the anchor is a feed-thread timestamp and the caller
+        // reads its own clock after a dispatch hop.
         if (intoCycle < 0)
             intoCycle += TickMilliseconds;
         return TickMilliseconds - intoCycle;
@@ -49,33 +41,15 @@ public static class CombatTiming
     /// The next metronome beat on the bracketed lattice: beats sit at <c>boundary - offset</c> and
     /// <c>boundary + offset</c> for every boundary defined by <paramref name="anchorUtc"/>.
     ///
-    /// <para><b>Every delay is derived from the anchor, not accumulated from constant legs.</b>
-    /// <c>System.Threading.Timer</c> lateness is one-sided - a timer never fires early - so re-arming
-    /// from a fixed offset off the previous callback lets lateness accumulate with nothing to correct
-    /// it until a beat crosses to the wrong side of its boundary. Deriving each delay from the anchor
-    /// instead makes every beat self-correcting: one beat's lateness is absorbed by the next delay
-    /// instead of being added to every delay after it.</para>
-    ///
-    /// <para><b>A beat that is already too late is SKIPPED, not fired late.</b> If this callback ran so
-    /// far behind that the next lattice position has passed, the result is the one after it. A click in
-    /// the wrong place is worse than a missing click: the player is using it to feel where the boundary
-    /// is, and a late one moves the boundary.</para>
-    ///
-    /// <para>Returns the alternation as well as the delay, because that is a property of WHERE the next
-    /// beat falls rather than of what the last beat was - a toggled flag would go on alternating even
-    /// after a skip and would then have every subsequent click on the wrong sample.</para>
+    /// <para>Every delay is derived from the anchor, so one beat's lateness is absorbed by the next
+    /// delay. A beat already past is skipped, not fired late. The returned kind (after-tick or
+    /// pre-tick) follows from where the next beat falls, so it stays correct after a skip.</para>
     /// </summary>
-    /// <param name="afterOffsetMs">How far PAST a boundary the after-tick beat is STARTED. Negative when
-    /// the clip's leading silence is longer than the gap wanted: its start then falls BEFORE the boundary
-    /// so that its first non-silent sample still lands after it.</param>
-    /// <param name="preLeadMs">How far BEFORE a boundary the pre-tick beat is STARTED. Deliberately
-    /// independent of <paramref name="afterOffsetMs"/> rather than its mirror: the pre-click is started
-    /// early by its own clip length so that it FINISHES at the bracket's edge instead of starting there,
-    /// which is what leaves the boundary as silence between the two sounds rather than having a 170 ms
-    /// sample still ringing when its partner begins. See CombatMetronome.PreTickLeadMilliseconds.</param>
-    /// <param name="minDelayMs">A beat closer than this is treated as already gone. Guards against
-    /// scheduling a timer for ~0 ms, which would fire immediately and merge audibly with the beat
-    /// currently sounding.</param>
+    /// <param name="afterOffsetMs">Milliseconds after a boundary at which the after-tick beat starts;
+    /// negative when its start falls before the boundary.</param>
+    /// <param name="preLeadMs">Milliseconds before a boundary at which the pre-tick beat starts; see
+    /// CombatMetronome.PreTickLeadMilliseconds.</param>
+    /// <param name="minDelayMs">A beat closer than this counts as already gone.</param>
     public static (double Delay, bool AfterTick) NextBeat(
         DateTime anchorUtc, DateTime nowUtc, double afterOffsetMs, double preLeadMs, double minDelayMs = 2.0)
     {
@@ -89,15 +63,13 @@ public static class CombatTiming
             throw new ArgumentOutOfRangeException(nameof(preLeadMs), preLeadMs,
                 "The two beats cross: a cycle cannot hold an after-tick and the next pre-tick.");
 
-        // Position within the current cycle. Same normalisation as MillisecondsToNextBoundary, and for
-        // the same reason: now can precede the anchor by a few ms at the moment a fight's phase arrives.
+        // Position within the current cycle; normalised as in MillisecondsToNextBoundary.
         var intoCycle = (nowUtc - anchorUtc).TotalMilliseconds % TickMilliseconds;
         if (intoCycle < 0)
             intoCycle += TickMilliseconds;
 
-        // Two beats per cycle, each a phase within it. Whichever comes next after now (and after
-        // minDelayMs) wins, so a negative afterOffsetMs - a start just before the boundary - falls out
-        // of the same arithmetic as a positive one.
+        // Two beats per cycle, each a phase within it; the next one after now (and after minDelayMs)
+        // wins.
         var afterDelay = DelayToPhase(afterOffsetMs, intoCycle, minDelayMs);
         var preDelay = DelayToPhase(TickMilliseconds - preLeadMs, intoCycle, minDelayMs);
         return afterDelay <= preDelay ? (afterDelay, true) : (preDelay, false);
@@ -113,15 +85,12 @@ public static class CombatTiming
 
     /// <summary>
     /// How long a weapon-equip line seen just before the client noticed a new fight may still be
-    /// carried into it, shared by <c>SwingLedger</c>, <c>FightHistoryRecorder</c>, and
-    /// <c>CombatStatsAggregator</c>. Deliberately SHORT: MUD2's wielded weapon is per-fight, not
-    /// persistent - it is dropped at fight end and <c>wield</c> is refused outside a fight - so an
-    /// equip more than a few seconds old says nothing about the fight starting now.
+    /// carried into it; shared by <c>SwingLedger</c>, <c>FightHistoryRecorder</c> and
+    /// <c>CombatStatsAggregator</c>.
     ///
-    /// <para>Sharing this constant does NOT mean the three classes resolve it the same way - they
-    /// deliberately don't (each has its own reason, documented at its own use site: one resolves at
-    /// encounter-open against the event's own timestamp, one at encounter-open against wall-clock
-    /// time, one lazily against the first post-open event). Only the tolerance itself is shared.</para>
+    /// <para>Only the tolerance is shared. Each class resolves it at its own point: at encounter-open
+    /// against the event's timestamp, at encounter-open against wall-clock time, or lazily against the
+    /// first post-open event.</para>
     /// </summary>
     public static readonly TimeSpan PendingWeaponWindow = TimeSpan.FromSeconds(5);
 }

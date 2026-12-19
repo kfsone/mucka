@@ -10,14 +10,13 @@ namespace MudSharp.Combat;
 ///
 /// <para><b>The problem this solves.</b> An NPC hit line like "The zombie hits you (95/100)." is
 /// parsed TWICE for the SAME line: once generically by <c>GameLineAnalyzer</c> (fires
-/// <c>StatsUpdated -&gt; Observe(95)</c> FIRST, since <c>MudStreamParser</c> raises
+/// <c>StatsUpdated -&gt; Observe(95)</c> first, since <c>MudStreamParser</c> raises
 /// <c>StatsUpdated</c> before <c>LineReady</c>/the combat tracker's own regex for the same line),
 /// and once by the combat tracker's own hit regex (<c>RangeLow=95</c>, reaching
-/// <see cref="ResolveDelta"/> SECOND). Without relaying the value <see cref="LastKnown"/> held
+/// <see cref="ResolveDelta"/> second). Without relaying the value <see cref="LastKnown"/> held
 /// immediately before the first parse, it would already equal 95 by the time the second parse
-/// computes a delta, making every hit's delta compute to exactly 0 - a real, previously-shipped bug
-/// (confirmed live: damage taken always showed 0.0, most visible on single-hit fights since NPCs
-/// miss often).</para>
+/// computes a delta, making every hit's delta compute to exactly 0 (observed live: damage taken read
+/// 0.0).</para>
 /// </summary>
 public sealed class StaminaDeltaRelay
 {

@@ -7,26 +7,24 @@ decisions, the window policy, the alert, the keybindings and the performance con
 
 D1. There is no separate clog window; live combat content is the Combat Rail (D3) and nothing else.
 
-D2. No live-combat surface may float. Everything live-horizon lives docked in the main window, in
-    a new, additional panel on the RIGHT edge - never in a second window. Only an analysis view
-    (never open during combat) may be a separate floating window.
+D2. No live-combat surface may float. Everything live-horizon is docked in the main window, in a
+    new panel on the right edge, not in a second window. Only an analysis view, which is never open
+    during combat, may be a separate floating window.
 
-D3. The Combat Rail is a separate panel docked on the RIGHT edge of the main window, with its own
-    width constant. The existing left panel (Online/Items/Map, `SidePanelWidthDp` = 228dp) is
-    untouched - same width, same content. Showing the Combat Rail widens the WINDOW by the panel's
-    own width; the terminal and the left panel never resize, never reflow. The window never
-    resizes itself automatically - not when a fight starts, not when it ends - only on the explicit
-    show/hide toggle.
+D3. The Combat Rail is a separate panel docked on the right edge of the main window, with its own
+    width constant. The left panel (Online/Items/Map, `SidePanelWidthDp` = 228dp) keeps its width
+    and content. Showing the Combat Rail widens the window by the panel's own width; the terminal
+    and the left panel do not resize or reflow.
 
 D4. `Ctrl+F` (flee) and `Ctrl+Shift+F` (flee in the typed direction) are the flee bindings.
 
 D5. Flee cost is shown as the flee pill (`combat-rail-spec.md`, section 5), priced by the formula
     in `MUD2-flee-cost.md`. No automated "you should wait" advice is ever generated.
 
-D6. Cost-framing never overrides survival-framing. Below `CriticalStaminaThreshold` (6.5 stamina,
-    where a flee is free) the alarm does NOT de-escalate to a calm tone - the player is 1-2 hits
-    from permadeath regardless of what fleeing costs. The stamina glow is at its red and the flee
-    pill reads EscapeNow.
+D6. Cost-framing never overrides survival-framing. At or below
+    `FleePillResolver.CriticalStaminaThreshold`, where a flee is free, the alarm does not de-escalate
+    to a calm tone whatever fleeing costs, because the player is 1-2 hits from permadeath: the
+    stamina glow is at its red and the flee pill reads EscapeNow.
 
 D7. Render surface for all live combat content is a single SkiaSharp `SKCanvasView` embedded in
     the Combat Rail panel, not discrete WinUI controls (`Label`/`FormattedString`/`CollectionView`)
@@ -34,10 +32,10 @@ D7. Render surface for all live combat content is a single SkiaSharp `SKCanvasVi
 
 D8. Pulse/glow motion runs via WinUI Composition (`ElementCompositionPreview` +
     `ScalarKeyFrameAnimation` on `Opacity`) on a sibling layer, never via a UI-thread timer and
-    never by animating text colour directly. The layer sits BEHIND the transparent canvas, with one
+    never by animating text colour directly. The layer sits behind the transparent canvas, with one
     exception: the flee pill's own ring, because the chip's fill is opaque and a pulsing sibling
     behind it would be painted over (`combat-rail-spec.md`, section 5). Anything laid over the
-    canvas is `InputTransparent` AND sets `IsHitTestVisible = false` on its platform view.
+    canvas is `InputTransparent` and sets `IsHitTestVisible = false` on its platform view.
 
 D9. Historical summaries (median damage/hit-rate/duration per npc_group, per instance, per weapon)
     are maintained incrementally as each fight closes, never recomputed by rescanning the full
@@ -50,13 +48,12 @@ D10. Colour semantics reuse `Rendering/TerminalTheme.Palette` (the Campbell pale
 D11. ASCII-only iconography (`#`/`.` bars, `~` estimate marker, `[v]`/`[>]` fold state, plain words
      for outcomes). No unicode glyphs, escaped or literal.
 
-D12. Flee decisions are ABSOLUTE: incoming damage per tick against the player's actual stamina. No
+D12. Flee decisions are absolute: incoming damage per tick against the player's actual stamina. No
      fraction-of-maximum scaling and no creature rung ladder takes part in them.
 
-D13. The assistive surface is settled: glanceable health, the opponent list, alt-weapon, flee cost,
-     a for/against cue. Mucka is a client for playing MUD2 - real-time, PvP-ish, permadeath, read by
-     people who do not want to be pulled off the scroll - and growing that surface is not how the
-     panel improves. Analysis belongs out of action, against the store.
+D13. The assistive surface is glanceable health, the opponent list, alt-weapon, flee cost and a
+     for/against cue. Rejected: growing that surface to improve the panel; players read it without
+     leaving the scroll. Analysis happens out of action, against the store.
 
 D14. Cognitive-load tenets for the whole live combat panel: (a) the player's attention belongs on
      the terminal window directly above the input box, not buried in the panel; (b) the panel must
@@ -69,18 +66,20 @@ The panel's width is `Mucka.Util/Mucka.Combat/CombatRailResize.cs`: `CombatPanel
 the border stroke on each side (`CombatPanelWidthDp`), or `CombatPanelNarrowContentWidthDp` /
 `CombatPanelNarrowWidthDp` with the stat rows off. `CombatRailResize.PanelWidthDp` is the one place
 that picks between them, so the renderer, the Border's `WidthRequest` and the window arithmetic
-cannot disagree. `SidePanelWidthDp` is the LEFT panel's
-constant and is never merged with it. The toggle is `SidePanelViewModel.ToggleCombatPanelCommand`
-(overflow menu), persisted globally (not per profile or persona) as `Profile.ShowCombatRail`, one
-`[settings]` key written by `SettingsStore.SetGlobalFlagAsync`. Showing the panel widens the main
-window by exactly the panel width via `AppWindow.Resize`; hiding it shrinks the window back by the
-same amount. The terminal's column count and the left panel's width are never touched by the
-toggle. The window never resizes itself outside this one explicit toggle. Once shown, the panel
-populates and updates as combat happens; it does not appear, grow, or shrink on its own.
+cannot disagree. `SidePanelWidthDp` is the left panel's constant and is not merged with it. The
+toggle is `SidePanelViewModel.ToggleCombatPanelCommand` (overflow menu), persisted globally (not per
+profile or persona) as `Profile.ShowCombatRail`, one `[settings]` key written by
+`SettingsStore.SetGlobalFlagAsync`.
+
+RULE The window resizes only on the show/hide toggle: showing the panel widens the main window by
+the panel width via `AppWindow.Resize`, and hiding it shrinks the window back by the same amount.
+A fight starting or ending does not resize it, and the toggle leaves the terminal's column count and
+the left panel's width alone. Once shown, the panel populates and updates as combat happens.
+enforced_by: none: judgement
 
 ## Roster rules
 
-- Rows are capped at `ParticipantRoster.MaxRows` (8); the number actually drawn is derived from the
+- Rows are capped at `ParticipantRoster.MaxRows`; the number actually drawn is derived from the
   window height (`RailSlotGeometry`).
 - Live participants always sort ahead of resolved ones before the cap is applied. When live count
   alone exceeds the cap, no resolved row appears; the header count and the hidden-tail line are the
@@ -122,11 +121,12 @@ populates and updates as combat happens; it does not appear, grow, or shrink on 
 One alarm, about stamina, and no event (one-off flash) alerts.
 
 - The panel's trim and glow and the 1px combat rules are a single ladder (`StaminaGlow`,
-  combat-rail-spec.md section 8): an amber ramp from 30 stamina, red at 20, both moved up in a fight
-  by the largest blow a live creature has landed. It runs out of combat too.
+  combat-rail-spec.md section 8): an amber ramp from `StaminaGlow.AmberStamina`, red at
+  `StaminaGlow.RedStamina`, both moved up in a fight by the largest blow a live creature has landed.
+  It runs out of combat too.
 - The flee pill is its own state machine (`FleePillResolver`, combat-rail-spec.md section 5):
-  EscapeNow at or below `FleePillResolver.CriticalStaminaThreshold` (6.5), Caution at or below
-  `FleePillResolver.SurvivalStaminaThreshold` (20) or when one tick's damage can kill.
+  EscapeNow at or below `FleePillResolver.CriticalStaminaThreshold`, Caution at or below
+  `FleePillResolver.SurvivalStaminaThreshold` or when one tick's damage can kill.
 - Motion is always a glow/opacity layer behind text via WinUI Composition (D8), never the text's
   own colour.
 - No alert is a fraction of maximum stamina: incoming damage does not scale with the player's stats.
@@ -143,25 +143,27 @@ Each binding refocuses the input box after sending.
 
 ## Performance contract
 
-An 11-NPC pack fight once rebuilt 200+ native WinUI spans per combat event and delayed combat text
-by 2-3 seconds. A throttle bounds render FREQUENCY, not render COST, and does nothing about a
-history lookup whose cost grows across a session; hence D7, D8, D9 and the rules below.
+An 11-NPC pack fight rebuilt 200+ native WinUI spans per combat event and delayed combat text by
+2-3 seconds.
+
+A throttle bounds render frequency, not render cost, and does nothing about a history lookup whose
+cost grows across a session; hence D7, D8, D9 and the rules below.
 
 ### Render surface
 
 A single `SKCanvasView` inside the Combat Rail (D7). All text, bars and gauges are Skia draw calls
-against a FIXED layout - the bands `combat-rail-spec.md` section 2 lists, with roster rows capped at
-`ParticipantRoster.MaxRows` - whose draw-call count depends only on that cap, never on total
-participant count or total historical fight count. On WinUI, `SKXamlCanvas` paints ON the UI thread -
+against a fixed layout (the bands `combat-rail-spec.md` section 2 lists, with roster rows capped at
+`ParticipantRoster.MaxRows`) whose draw-call count depends on that cap, not on total participant
+count or total historical fight count. On WinUI, `SKXamlCanvas` paints on the UI thread, which is
 acceptable because the draw-call count is bounded and the canvas is invalidated only on genuine
 state change.
 
-Pulse/glow (D8): a WinUI element positioned BEHIND the canvas in the same grid cell (canvas
+Pulse/glow (D8): a WinUI element positioned behind the canvas in the same grid cell (canvas
 background transparent), driven by `ElementCompositionPreview.GetElementVisual` plus a
 `ScalarKeyFrameAnimation` on `Opacity`, restarted only when the glow level changes, and torn down in
 the host's `OnHandlerChanged` when `Handler` is null. A live Composition animation on a destroyed
-visual crashes the process with `RO_E_CLOSED` (`0x80000013`), so teardown is not optional. This is
-the ONLY mechanism producing continuous motion anywhere on the panel; the canvas is never asked to
+visual crashes the process with `RO_E_CLOSED` (`0x80000013`), so teardown is required. This is the
+only mechanism producing continuous motion anywhere on the panel; the canvas is not asked to
 animate. `Rendering/PulseLayer.cs` is the implementation.
 
 The swing ring buffer bound is `FightAccumulator.RecentExchangeCapacity`: one fixed `SwingMark[]`
@@ -173,7 +175,7 @@ fight length. That cap is what the exchange spark draws, so its mark count is fi
 | When | What runs | Cost |
 | --- | --- | --- |
 | Per combat event (fires on the Feed thread; a pack fight can emit several lines per tick) | Update the relevant `FightAccumulator` counters and the swing ring buffer; set a dirty flag. Nothing else. | O(1), independent of history size |
-| Per UI tick (at or below `ClogRenderGate`'s ~4-5 Hz cap) | If dirty: rebuild the small immutable `CombatLiveView`; compare with the last-rendered one by value; if changed, `InvalidateSurface()` once. | Bounded by the fixed layout |
+| Per UI tick (no faster than `ClogRenderGate.DefaultMinInterval`) | If dirty: rebuild the small immutable `CombatLiveView`; compare with the last-rendered one by value; if changed, `InvalidateSurface()` once. | Bounded by the fixed layout |
 | Per encounter (fight close) | Persist the `FightRecord` off-thread; update the in-memory incremental `HistoryIndex` for that npc_group/instance/weapon bucket. | Off the UI thread; only the finished summary is marshalled back |
 
 ### History summaries stay incremental

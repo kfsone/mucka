@@ -41,8 +41,8 @@ its ids and stamps:
 The row's first line is the date, the character and the points; the second the title or the server,
 with the duration and how it ended right-aligned under the points; the third the tags. The date
 column has a fixed width that scales with the UI font step, so the characters line up. Rows
-alternate between the page colour and one 10 lighter on each channel. All the row's text follows
-the UI font step.
+alternate between `LogsPage.PageColor` and `LogsPage.AlternateRow`, 10 lighter on each channel. All
+the row's text follows the UI font step.
 
 A filter box (character, server, title, tag or outcome, ignoring case and a leading `#`), a character
 and a sort (newest, oldest, most or fewest points, longest, shortest; a Session with no points or no

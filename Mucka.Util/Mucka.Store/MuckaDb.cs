@@ -74,8 +74,7 @@ public static class MuckaDb
     private static void Prepare(SqliteConnection connection)
     {
         // WAL: readers and the single writer never block each other, and a crash mid-write rolls back
-        // to the last commit rather than leaving a torn row - strictly better than the append-only
-        // text files this replaced, which could and did leave truncated final lines.
+        // to the last commit rather than leaving a torn row.
         Execute(connection, "PRAGMA journal_mode=WAL;");
         // NORMAL rather than FULL: one fsync per checkpoint instead of one per commit. A power cut can
         // lose the last transaction or two, which is a couple of swings and the open wire batch.

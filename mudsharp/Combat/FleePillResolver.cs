@@ -117,8 +117,8 @@ public static class FleePillResolver
     /// that into a hard maximum per creature. Until that reaches runtime, 20 is a reasonable estimate
     /// and should be read as one.</para>
     ///
-    /// <para>Deliberately pessimistic all the same, because the alternative it replaced was silence, and
-    /// silence about an unmeasured creature reads as a claim that it is harmless.</para>
+    /// <para>Pessimistic: silence about an unmeasured creature reads as a
+    /// claim that it is harmless.</para>
     ///
     /// <para><b>It shares a value with <see cref="SurvivalStaminaThreshold"/> and is
     /// not the same quantity.</b> That one is a stamina at which to act; this is a damage a creature

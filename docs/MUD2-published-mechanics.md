@@ -3,24 +3,20 @@
 Transcribed from TheMudWiz's MUD2 Strategy Guide (v0.42, updated 2024-03-27) on GameFAQs - the
 `Combat and Stats` and `Mobiles` sections.
 
-> **These are HYPOTHESES, not ground truth.** The guide is player-derived and years old. It
-> states formulas and stat tables as fact, and the figures we have been able to check do agree
-> with our captures (see "Corroboration"), but agreement on a handful of creatures is not proof
-> of a formula, and MUD2 could have changed under it. **Nothing here may be treated as settled
-> until our own data settles it.**
+> These are hypotheses, not ground truth. The guide is player-derived and years old. It states
+> formulas and stat tables as fact, and the figures we have been able to check agree with our
+> captures (see "Corroboration"), but agreement on a handful of creatures does not prove a formula,
+> and MUD2 could have changed under it. Nothing here is settled until our own data settles it.
 >
-> Its current findings are in `MUD2-mechanics-verification.md`. Anything this client SHOWS the
-> player must rest on what we have verified; anything from this document alone belongs in
-> analysis and design discussion, not on the combat rail. That ordering is not pedantry - this is
-> a permadeath game, and a confident readout built on an unchecked player FAQ is exactly the kind
-> of thing that gets a character killed while its owner trusts the panel.
+> Its current findings are in `MUD2-mechanics-verification.md`. Anything this client shows the
+> player rests on what we have verified; anything from this document alone belongs in analysis and
+> design discussion, not on the combat rail.
 
 Companion data: `bestiary.tsv` (alongside this document) - all 143 rows of the guide's mobile
 table, tab-separated.
 
-**Access note:** GameFAQs returns 403 to non-browser fetches, and web.archive.org is
-unreachable from the agent tooling. The pages were supplied as saved HTML by the owner. If
-these numbers ever need re-checking, expect to save the pages from a browser again.
+Source: the pages were supplied as saved HTML by the owner; GameFAQs returns 403 to non-browser
+fetches, and web.archive.org is unreachable from the agent tooling.
 
 ---
 

@@ -11,38 +11,24 @@ public enum InputModifiers
 }
 
 /// <summary>
-/// One key press, reduced to the only two things a binding can depend on. <paramref name="KeyCode"/>
-/// is the platform's own key value, passed through as an opaque int rather than re-enumerated here:
-/// mapping every key of every platform into a private enum would be a large, dull, and permanently
-/// incomplete translation layer, and nothing in this project needs to know what the number MEANS.
+/// Key press as a binding sees it: the platform's key code as an opaque int, and the modifiers. A
+/// private enum of every platform's keys is rejected: it would be a permanently incomplete
+/// translation layer.
 /// </summary>
 public readonly record struct Hotkey(int KeyCode, InputModifiers Modifiers);
 
 /// <summary>
-/// Declarative hotkey dispatch: bindings are registered up front, and a key press costs one
-/// dictionary probe.
-///
-/// <para><b>Why this exists.</b> A key press must cost the same whether or not it turns out to be a
-/// hotkey: consumer logic must never run ON the keystroke, and a plain letter of ordinary typing must
-/// not pay for deciding it is not one. Here a plain letter costs a struct hash and a miss.</para>
-///
-/// <para><b>Decide synchronously, act asynchronously.</b> <see cref="Handle"/> answers "is this key
-/// mine?" immediately - the caller needs that answer to suppress the control's own handling of the
-/// key, and it cannot wait. The ACTION, though, goes through <see cref="InputGate"/> and runs on the
-/// drain. So a binding may do as much work as it likes and still cannot stall typing, which is what
-/// makes this safe to extend: adding a hotkey is no longer a decision about the input path.</para>
-///
-/// <para>Routing through the same gate as typed lines also keeps the two in order. A hotkey pressed
-/// after a command was typed takes its turn behind that command, which for keys like flee is the
-/// difference between the game seeing what the player meant and seeing it backwards.</para>
+/// Hotkey table. <see cref="Handle"/> answers synchronously whether a key is bound; a
+/// <see cref="Bind"/> action runs on <see cref="InputGate"/>'s drain, in order with typed lines.
+/// An unbound key costs one dictionary
+/// miss.
 /// </summary>
 public sealed class HotkeyRouter
 {
     private readonly InputGate _gate;
     private readonly Dictionary<Hotkey, Binding> _bindings = new();
 
-    /// <summary>Key codes bound under ANY modifier combination, so a caller can rule a key out before
-    /// it pays to discover the modifier state - see <see cref="IsBoundKey"/>.</summary>
+    /// <summary>Key codes bound under any modifier combination; see <see cref="IsBoundKey"/>.</summary>
     private readonly HashSet<int> _boundKeyCodes = new();
 
     private readonly record struct Binding(string Name, Action Action, bool Immediate);
@@ -53,27 +39,19 @@ public sealed class HotkeyRouter
     /// <summary>Bindings currently registered. Diagnostic only.</summary>
     public int Count => _bindings.Count;
 
-    /// <summary>The name of the last binding <see cref="Handle"/> matched, for diagnostics - "which
-    /// hotkey ate my keystroke" is otherwise an awkward question to answer.</summary>
+    /// <summary>Name of the last binding <see cref="Handle"/> matched. Diagnostic only.</summary>
     public string? LastMatched { get; private set; }
 
-    /// <summary>
-    /// Registers a hotkey whose action runs on the gate's drain, off the input path. This is the
-    /// normal form and should stay the overwhelming majority.
-    /// </summary>
-    /// <param name="name">For diagnostics; also what makes a duplicate registration legible.</param>
+    /// <summary>Registers a hotkey whose action runs on the gate's drain.</summary>
+    /// <param name="name">Diagnostic name; appears in the duplicate-registration error.</param>
     public void Bind(int keyCode, InputModifiers modifiers, string name, Action action)
         => Add(new Hotkey(keyCode, modifiers), new Binding(name, action, Immediate: false));
 
     /// <summary>
-    /// Registers a hotkey whose action runs SYNCHRONOUSLY, on the keystroke.
-    ///
-    /// <para>Reserved for the case where the effect must be complete before the key event returns -
-    /// in practice, only where the control's own default handling would otherwise observe a state we
-    /// were about to change. Needing this is a smell worth a second look: the action becomes part of
-    /// the typing path, with everything CLAUDE.md's Invariant #1 says about that, and it must
-    /// therefore be trivial and stay trivial. Kept as a separate method rather than a boolean
-    /// parameter so that every use of it is greppable.</para>
+    /// Registers a hotkey whose action runs synchronously on the keystroke, so it is part of the typing
+    /// path (Invariant #1). For an effect that must complete before the key event returns, where the
+    /// control's default handling would otherwise see the old state. A separate method rather than a
+    /// boolean parameter keeps uses greppable.
     /// </summary>
     public void BindImmediate(int keyCode, InputModifiers modifiers, string name, Action action)
         => Add(new Hotkey(keyCode, modifiers), new Binding(name, action, Immediate: true));
@@ -91,11 +69,9 @@ public sealed class HotkeyRouter
     }
 
     /// <summary>
-    /// Removes a binding so the key types normally again, and drops the key code from
-    /// <see cref="IsBoundKey"/> when no other modifier combination still uses it. For a feature the
-    /// player can switch off while the box is live: a bound key is always claimed by <see cref="Handle"/>
-    /// and never reaches the control, so a disabled feature has to be unbound, not merely inert.
-    /// Returns false when nothing was bound there.
+    /// Removes a binding, and drops the key code from <see cref="IsBoundKey"/> when no other modifier
+    /// combination uses it. A bound key is claimed by <see cref="Handle"/> and never reaches the
+    /// control, so a feature the player can switch off must be unbound.
     /// </summary>
     public bool Unbind(int keyCode, InputModifiers modifiers)
     {
@@ -107,23 +83,14 @@ public sealed class HotkeyRouter
     }
 
     /// <summary>
-    /// Whether this key code participates in ANY binding, ignoring modifiers. False for every letter,
-    /// digit and punctuation mark of ordinary typing.
-    ///
-    /// <para>Exists so that reading the modifier state can be skipped for keys that could not match
-    /// anything. On Windows that state costs a <c>GetKeyState</c> P/Invoke per modifier, so asking this
-    /// first means plain typing costs a single hash lookup instead.</para>
+    /// True when the key code has a binding under any modifier combination. Lets the caller skip the
+    /// per-modifier <c>GetKeyState</c> P/Invoke for plain typing.
     /// </summary>
     public bool IsBoundKey(int keyCode) => _boundKeyCodes.Contains(keyCode);
 
     /// <summary>
-    /// Called for every key press, on the input path. Returns true when this router owns the key, in
-    /// which case the caller must mark the event handled and let the control see nothing.
-    ///
-    /// <para>The whole cost for a key with no binding - which is every character of ordinary typing -
-    /// is constructing a 8-byte struct and failing a dictionary lookup. Nothing else happens here,
-    /// deliberately: this method is the narrowest part of the typing path and the easiest place in the
-    /// codebase to accidentally make everything slow.</para>
+    /// Called on the input path. Returns true when a binding owns the key; the caller marks the event
+    /// handled.
     /// </summary>
     public bool Handle(int keyCode, InputModifiers modifiers)
     {
@@ -132,7 +99,7 @@ public sealed class HotkeyRouter
 
         LastMatched = binding.Name;
         if (binding.Immediate)
-            binding.Action();       // see BindImmediate - synchronous by explicit request
+            binding.Action();       // BindImmediate
         else
             _gate.Post(binding.Action);
         return true;

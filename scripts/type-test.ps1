@@ -1,33 +1,30 @@
 <#
 .SYNOPSIS
-  Synthetic typist for reproducing Mucka input-lag. Focuses the Mucka window and types a
-  fixed phrase one character at a time at a fixed rate, so the INPUT_DIAG log (%TEMP%\mucka-input.txt)
-  is identical and comparable across builds - no human needed to "type at 110 wpm".
+  Types a fixed phrase into the Mucka window one character at a time at a fixed rate, so the
+  INPUT_DIAG log (%TEMP%\mucka-input.txt) is comparable across builds.
 
 .DESCRIPTION
-  ~110 wpm is about 11 chars/sec (a 5-letter word + space = 6 keystrokes; 110*6/60 = 11 cps).
-  This types into whatever window is foreground, so it focuses Mucka first. It does NOT press
-  Enter - we are profiling the input box only, not a server round-trip.
+  Focuses Mucka, then types into the foreground window. Does not press Enter.
 
   Build Mucka with the diagnostics on first:
       dotnet build Mucka.csproj -p:InputDiag=true -f net10.0-windows10.0.19041.0
   Run Mucka, get to the game page, then run this script. Afterwards read %TEMP%\mucka-input.txt:
-  compare each "KeyDown" line's +ms to the following "TextChanged" line, and watch for
-  "UI STALL" lines landing between them. "VM.InputText set" firing once per character means the
-  Text binding has regressed to TwoWay.
+  compare each "KeyDown" line's +ms to the following "TextChanged" line, and look for "UI STALL"
+  lines between them. "VM.InputText set" once per typed char means the Text binding is round-tripping
+  again (GamePage removes it on Windows).
 
 .PARAMETER Cps
-  Characters per second. Default 11 (~110 wpm). Try 15-20 to stress it harder.
+  Characters per second. Default 11, which is 132 wpm at 5 characters per word.
 
 .PARAMETER Process
-  Process name to focus. Default "Mucka".
+  Process name to focus.
 
 .PARAMETER Text
-  The phrase to type. Default is the sentence from the bug report.
+  The phrase to type.
 
 .EXAMPLE
-  pwsh -File tools\type-test.ps1
-  pwsh -File tools\type-test.ps1 -Cps 18
+  pwsh -File scripts\type-test.ps1
+  pwsh -File scripts\type-test.ps1 -Cps 18
 #>
 param(
     [double]$Cps = 11,
@@ -72,4 +69,4 @@ foreach ($ch in $Text.ToCharArray()) {
 Write-Host "Done. Read the timeline: `$env:TEMP\mucka-input.txt"
 Write-Host "  - Compare each 'KeyDown' +ms to the next 'TextChanged' +ms (key->visible latency)."
 Write-Host "  - 'UI STALL Nms' lines reveal UI-thread blocking (terminal paint / layout / fade timer)."
-Write-Host "  - 'VM.InputText set' once per char == binding regressed to TwoWay."
+Write-Host "  - 'VM.InputText set' once per typed char: the Text binding is round-tripping again (GamePage removes it on Windows)."

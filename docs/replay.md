@@ -14,15 +14,14 @@ Offsets count from the first record. Lines opening with `#` are header notes. Li
 `.muckrep` is raw server bytes, a third of them above 0x7F, so `.gitattributes` marks it `binary`
 and `.editorconfig` leaves it alone.
 
-A file never holds anything the client sent: Tx records are dropped whole. Annotation records - a
-`$MARK`, a reset note - are kept, and are not played.
+A file never holds anything the client sent: Tx records are dropped whole, so nothing typed, the
+password included, reaches it. Annotation records - a `$MARK`, a reset note - are kept, and are not
+played.
 
 ## Masking the login
 
-A replay holds nothing the client sent: Tx records are dropped whole, so what was typed - the
-password included - never reaches a file. What the server sent back is kept, and the account ID in
-it is masked where the server printed it (`Muckrep.MaskLogin`), found by its context and never by
-its value.
+What the server sent is kept, and the account ID in it is masked where the server printed it
+(`Muckrep.MaskLogin`), found by its context and never by its value.
 
 DECISION (operator) By context, not by value. Replacing a known account ID or password wherever it
 occurs marks every place it occurs: a password that is also a word said in play shows itself by
@@ -64,16 +63,15 @@ The account ID is replaced rather than blanked, so a replay still reads like a l
 
 - `Muckrep.PlaceholderAccountId` (`M00010101`) stands for a valid account;
 - `Muckrep.PlaceholderPassword` (`passWord`) stands for a password the server accepts;
-- `Muckrep.PlaceholderWrongPassword` (`PASSwORD`) is the go-to wrong password, for anything that
-  wants a login to fail. It is not the only one allowed, just the one to reach for first.
+- `Muckrep.PlaceholderWrongPassword` (`PASSwORD`) stands for a password the server rejects, and is
+  the first choice for a failing login; others are allowed.
 
 These three are the project's stand-in credentials everywhere a fixture, a test or a replay needs
 one. A real account ID or password never goes into the repo.
 
-Persona names, other players' among them, and what was said stay in a replay; a replay is a whole
-stretch of play, and cutting it down to what names nobody is not what one is for. A line that should
-not ship is edited with a substitution when the replay is made (`--sub` below): that is by value,
-because the person making the replay chose the value.
+Persona names, other players' among them, and what was said stay in a replay, which is a whole
+stretch of play. A line that should not ship is edited with a substitution when the replay is made
+(`--sub` below); that is by value, because the person making the replay chose the value.
 
 On a mudii.co.uk telnet login the account ID comes back one keystroke at a time, split across
 records, and again in lower case in the code 95 block that follows. `Muckrep.MaskLogin` therefore
@@ -131,7 +129,7 @@ A replay connection (`MuckaConnection.IsReplay`) opens its store on a throwaway 
 temp folder and deletes it on dispose (`MuckaDb.Delete`): no wire log, no fights, no scores and no
 persona sessions reach `mucka.db`. A store left behind - the process killed, or a connect that failed
 before anything disposed it - is deleted by the next replay once it is older than
-`MuckaConnection.StaleReplayStoreAge`. Everything that writes through the store works as it does live,
+`ReplayStores.StaleAge` (`ReplayStores.SweepStale`). Everything that writes through the store works as it does live,
 which is why the side panel's fight history shows the replay's own fights. The transcript does not
 arm on a replay, and the client's annotations are not copied to the crash log.
 

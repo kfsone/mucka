@@ -1,12 +1,10 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Linq;
 using System.Windows.Input;
 using Microsoft.Maui.Graphics;
 using Mucka.Audio;
 using Mucka.Core;
-using Mucka.Core.GuidedLogin;
 using MudSharp.Combat;
 using MudSharp.Models;
 using MudSharp.Protocol;
@@ -343,7 +341,7 @@ public sealed class GameViewModel : BaseViewModel, IAsyncDisposable
     // -record arms the transcript at the first game-mode entry, which is the first moment the host
     // is known and there is anything to record. One-shot: stopping it by hand is a decision, and a
     // later re-entry (after a reset, say) must not overrule it with a second file.
-    private bool _autoRecordPending = CommandLineArgs.Current.Record;
+    private bool _autoRecordPending = LaunchArgs.Current.Record;
 
     // Value-only strings (no label prefix) for FormattedString spans in the status bar.
     // Current and "/max" are separate spans so the max half renders one font point smaller.
@@ -1568,15 +1566,15 @@ public sealed class GameViewModel : BaseViewModel, IAsyncDisposable
     }
 
     public GuidedLoginController CreateGuidedLoginController(GuidedLoginOptions options)
-        => new(_conn, options);
+        => new(_conn, options, SoundService.PlayServerSound, CrashLog.Write);
 
     /// <summary>Tell the player, in the terminal, that guided login has bowed out and left them
     /// driving the shell by hand - otherwise the overlay just disappears and they are looking at a
     /// prompt with no idea why.</summary>
     public void NoteLeftAtOptionMenu(int mailItems = 0)
         => AddSystemLine(mailItems > 0
-            ? "[persona] Persona login stopped for your mail - you are at the MUD Shell's Option menu. Type M to read it, P to choose a persona."
-            : "[persona] Persona login stopped - you are at the MUD Shell's Option menu. Type P to choose a persona.", 14);
+            ? "[persona] Mucka left you at the Option menu: you have mail. Type M to read it or P to choose a persona."
+            : "[persona] Mucka left you at the Option menu. Type P to choose a persona.", 14);
 
     /// <summary>Client-initiated clean disconnect. Unlike a server-side drop, this does NOT raise
     /// <see cref="Disconnected"/> (that event only fires from the read loop's own unexpected-EOF/
@@ -1993,7 +1991,7 @@ public sealed class GameViewModel : BaseViewModel, IAsyncDisposable
         // No Ctrl-digit on a phone keyboard; the slots still run by typing "^1".
         AddSystemLine("  ^1/^2/^3=command  bind a slot; type ^1 to run it", 14);
 #endif
-        AddSystemLine("  $$ / ^^               doubled sigil sends a literal $ or ^ (no interpolation)", 14);
+        AddSystemLine("  $$ / ^^               send a literal $ or ^", 14);
     }
 
     /// <summary>

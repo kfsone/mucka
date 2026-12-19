@@ -15,9 +15,9 @@ namespace MudSharp.Tests.Fixtures;
 /// </summary>
 public class CommandInputTests
 {
-    /// <summary>A surface that records what was done to it, standing in for the native control. It is
-    /// deliberately dumb: the real adapter must be this dumb too, because it lives on the far side of
-    /// the wall where these tests cannot see it.</summary>
+    /// <summary>A surface that records what was done to it, standing in for the native control. The
+    /// real adapter is equally trivial and lives outside the Mucka.Input assembly, where these tests
+    /// cannot see it.</summary>
     private sealed class FakeSurface : IInputSurface
     {
         public string Text { get; set; } = string.Empty;

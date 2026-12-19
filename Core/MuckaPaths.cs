@@ -17,10 +17,8 @@ internal static class MuckaPaths
     /// <summary>The data directory: <c>~/.mucka</c> on desktop, and the platform's per-app data
     /// directory on mobile, which has no home-directory concept.
     ///
-    /// <para>Not the cache directory, which the clogs and the wire log used to use. A cache
-    /// directory is reclaimable: Android deletes it under storage pressure without asking and
-    /// without telling the app, and "Clear cache" in the settings app empties it. That was tolerable
-    /// for a hand-armed log and is not tolerable for the corpus.</para></summary>
+    /// <para>Not the cache directory: Android reclaims it under storage pressure and "Clear cache"
+    /// empties it.</para></summary>
     internal static string GetDataDirectory()
     {
         if (OperatingSystem.IsWindows() || OperatingSystem.IsMacCatalyst())

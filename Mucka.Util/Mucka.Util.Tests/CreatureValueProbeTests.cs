@@ -149,11 +149,9 @@ public class CreatureValueProbeTests : IDisposable
         Assert.True(Settled(_clock, () => Resolved().Any(r => r.Name == "ox" && r.Value == 0)));
     }
 
-    // A NEGATIVE value is a real wire shape, not a defensive guess: 36 occurrences across 21
-    // distinct forms in the session recordings plus clogs (2026-09-04), all of them in this same
-    // "the <name>" form. Verbatim from the corpus. Two things had to change together for this to
-    // pass - the pattern's [\d,]+ and int.TryParse's NumberStyles.None, either of which alone
-    // silently swallows the reply and never raises CreatureValueResolved.
+    // A NEGATIVE value is a real wire shape: 36 occurrences across 21 distinct forms in the session
+    // recordings plus clogs (corpus as of 2026-09-04), all of them in this same "the <name>" form.
+    // Verbatim from the corpus.
     [Fact]
     public void ANegativeValue_IsParsed()
     {

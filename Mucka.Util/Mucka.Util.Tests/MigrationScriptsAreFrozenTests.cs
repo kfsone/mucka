@@ -97,9 +97,7 @@ public sealed class MigrationScriptsAreFrozenTests
     ///
     /// <para>DbUp orders by script NAME, not by the order the array hands them over, so
     /// <c>10_x</c> would run before <c>2_x</c>. Four digits and a strict pattern make that
-    /// unexpressible. This is the descendant of the index-before-column bug that would have stopped
-    /// the client opening the operator's database: an ordering constraint that used to live in a doc
-    /// comment, now a build failure.</para>
+    /// unexpressible. A script that sorts out of order fails the build.</para>
     /// </summary>
     [Fact]
     public void NamesAreZeroPaddedContiguousAndInOrder()

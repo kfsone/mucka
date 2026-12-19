@@ -24,7 +24,7 @@ namespace Mucka.Core;
 ///   Consumers must marshal to their UI thread.
 /// - OutgoingBytes from MudSession are enqueued on the caller thread and written asynchronously.
 /// </summary>
-public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
+public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel, IGuidedLoginChannel
 {
     private readonly MudSession _session;
     private MudLoginHandler? _loginHandler;
@@ -36,11 +36,8 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
     private Channel<byte[]>? _sendChannel;
     private string _host = string.Empty;
     private int _port;
-    // Set by DisconnectAsync() before it cancels the read loop, so ReadLoopAsync's finally can
-    // tell "we asked for this" apart from the server actually dropping us, and skip firing
-    // Disconnected (which drives the "server closed the connection" alert) for the former.
-    // Cleared at the start of ConnectAsync() so a later, genuine drop on the new connection still
-    // fires normally.
+    // Set by DisconnectAsync() before it cancels the read loop; suppresses Disconnected. Cleared at
+    // the start of ConnectAsync().
     private volatile bool _deliberateDisconnect;
 
     // The one store, for the life of this connection - see docs/persistence-design.md. Every writer
@@ -141,12 +138,8 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
     /// awarded for killing it. Payload: creature name + points. Fires on the
     /// read-loop thread - consumers marshal to their UI thread. See MudSession.CreatureValueResolved.</summary>
     public event Action<string, int>? CreatureValueResolved;
-    /// <summary>Fired when the connection is lost UNEXPECTEDLY (read loop ended on server EOF or an
-    /// exception). Null = the loop ended without an exception (still unexpected -- the server
-    /// closed its end). Never fires for a locally-initiated <see cref="DisconnectAsync"/> (cancelling
-    /// the persona picker, tearing down the page, etc.) -- see <see cref="_deliberateDisconnect"/>.
-    /// Consumers use this to show "the server closed the connection" style UI, so a deliberate,
-    /// player/UI-driven close must not trip it.</summary>
+    /// <summary>Fired when the read loop ends on server EOF (null argument) or an exception. Not fired
+    /// for a local <see cref="DisconnectAsync"/>.</summary>
     public event Action<Exception?>? Disconnected;
 #if WINDOWS
     /// <summary>Fires on the read-loop thread with each raw chunk received from the server.</summary>
@@ -162,8 +155,8 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
     /// <summary>Where the store is writing - shown to the player.</summary>
     public string DatabasePath => _store.Path;
 
-    /// <summary>The server this connection is to, as the session transcript names its file. Empty
-    /// until <see cref="ConnectAsync"/> has been called, so it answers "unknown" rather than "".</summary>
+    /// <summary>The server this connection is to, as the session transcript names its file; "unknown"
+    /// before <see cref="ConnectAsync"/>.</summary>
     public string Host => string.IsNullOrWhiteSpace(_host) ? "unknown" : _host;
 
     /// <summary>This client run's <c>mucka_runs</c> row - what every <c>wire</c> row is keyed to.
@@ -173,7 +166,7 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
     /// <summary>The open login's <c>persona_sessions</c> row, or null at the shell - where combat
     /// rows recorded right now are being attributed, which is the question worth being able to
     /// ask live.</summary>
-    public long? PersonaSessionId => _personaSessionId;
+    public long? PersonaSessionId => _personaSessions.Id;
 
     /// <summary>The far end's world epoch from the login banner, or null when this connection never
     /// saw one. See <see cref="ShellText.TryParseResetNumber"/> for why it is not always known.
@@ -220,31 +213,6 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
 
     // A replay's throwaway store, deleted on dispose; null for a server.
     private readonly string? _replayDatabase;
-
-    private const string ReplayStorePrefix = "mucka-replay-";
-
-    /// <summary>How old a replay store must be before another replay deletes it. One outlives its
-    /// connection when the process is killed, or when the connect fails and nothing disposes it -
-    /// observed on the Android emulator after a replay name that was not found. Old enough that no
-    /// replay still playing in another instance is using it.</summary>
-    private static readonly TimeSpan StaleReplayStoreAge = TimeSpan.FromDays(1);
-
-    private static void SweepStaleReplayStores()
-    {
-        try
-        {
-            // The newest of the three files: in WAL mode the .db itself is not rewritten until a
-            // checkpoint, so a replay still holding its screen can have an old one.
-            foreach (var file in Directory.EnumerateFiles(Path.GetTempPath(), ReplayStorePrefix + "*.db"))
-            {
-                var touched = new[] { file, file + "-wal", file + "-shm" }
-                    .Where(File.Exists).Max(File.GetLastWriteTimeUtc);
-                if (DateTime.UtcNow - touched > StaleReplayStoreAge)
-                    MuckaDb.Delete(file);
-            }
-        }
-        catch (Exception ex) { CrashLog.Write("SweepStaleReplayStores", ex); }
-    }
 
     public bool InCombat => _session.InCombat;
     /// <summary>See <see cref="ClogWriter.IsTailOnly"/> - an encounter is still draining its tail
@@ -299,9 +267,8 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
 
     /// <summary>Warms the damage cache from the database's own aggregate views. Fire-and-forget from
     /// startup, alongside <see cref="LoadFightHistoryAsync"/> and under the same rule: never awaited
-    /// on the UI thread (Invariant #1). Must run AFTER the fight-history load, which is what performs
-    /// the one-time legacy import - warming first would aggregate a table the old swings had not been
-    /// moved into yet.</summary>
+    /// on the UI thread (Invariant #1). GameViewModel runs it after <see cref="LoadFightHistoryAsync"/>,
+    /// which runs the backfills first.</summary>
     public Task LoadSwingDamageAsync(CancellationToken cancellationToken = default)
         => _store.IsFaulted ? Task.CompletedTask : _swingLedger.WarmDamageIndexAsync(cancellationToken);
 
@@ -332,8 +299,8 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
         IsReplay = Muckrep.IsReplayHost(host);
         if (IsReplay)
         {
-            SweepStaleReplayStores();
-            _replayDatabase = Path.Combine(Path.GetTempPath(), $"{ReplayStorePrefix}{Guid.NewGuid():N}.db");
+            ReplayStores.SweepStale(Path.GetTempPath(), DateTime.UtcNow, CrashLog.Write);
+            _replayDatabase = ReplayStores.NewPath(Path.GetTempPath());
         }
         // A replay's store is thrown away with it, so nothing there is worth joining. With the
         // "nettimes" setting on, every read is kept as its own row and left for the heal at a later
@@ -354,6 +321,8 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
         _swingLedger = new SwingLedger(_store, CrashLog.Write);
         _fightRecorder = new FightHistoryRecorder(_fightHistory);
         _session = new MudSession();
+        _personaSessions = new PersonaSessionTracker(_store, _session.ClearDreamword);
+        _personaSessions.Changed += OnPersonaSessionChanged;
         _session.SetWindowSize(_windowCols, ShellRows);
         _session.SetLoginUser(loginName);
         _loginName = loginName;
@@ -536,14 +505,12 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
     {
         await DisconnectAsync().ConfigureAwait(false);
         _loginHandler?.Detach();
-        // Order matters, and the store is LAST. _session.Dispose() force-closes any open encounter
-        // (MudSession.Dispose -> CombatTracker.ForceEnd), and that cascades through the events wired
-        // in WireSessionEvents to _fightRecorder.OnCombatEvent/OnInCombatChanged, which appends a row
-        // for every fight that was still open. _fightRecorder.Dispose() right after is a
-        // belt-and-braces flush (idempotent, see its remarks) in case that cascade is ever bypassed,
-        // and _clog.Dispose() stamps the end of whatever encounter was still draining. Only once
-        // every producer has had its chance to enqueue does _store.Dispose() drain the writer to disk
-        // - disposing it any earlier would lose exactly the rows this ordering exists to save.
+        // The store is disposed last. _session.Dispose() force-closes any open encounter
+        // (MudSession.Dispose -> CombatTracker.ForceEnd); the events wired in WireSessionEvents
+        // cascade to _fightRecorder.OnCombatEvent/OnInCombatChanged, which appends a row for every
+        // open fight. _fightRecorder.Dispose() then flushes anything left (idempotent), and
+        // _clog.Dispose() stamps the end of the encounter still draining. _store.Dispose() drains the
+        // writer to disk after every producer has enqueued.
         _session.Dispose();
         _fightRecorder.Dispose();
         _clog.Dispose();
@@ -704,29 +671,28 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
             _encounterId = null;
     }
 
-    /// <summary>The open login, or null at the shell. Only the Feed thread touches these - every
-    /// game-mode and character event arrives on it.</summary>
-    private long? _personaSessionId;
-
-    /// <summary>How the open login is ending. The SAME classifier the guided-login overlay and the
-    /// wire-log backfill use - see <see cref="SessionEndWatcher"/>, which exists because three copies
-    /// of these rules had already grown and one of them got the match wrong.</summary>
-    private readonly SessionEndWatcher _sessionEnd = new();
+    /// <summary>The open login's row. Only the Feed thread drives it - every game-mode and character
+    /// event arrives on it.</summary>
+    private readonly PersonaSessionTracker _personaSessions;
 
     /// <summary>
     /// How the login that just ended finished, for the guided-login overlay - which reads it rather
     /// than classifying the same drop a second way.
     ///
-    /// <para>Held past the end of the login on purpose: <c>GameModeExited</c> marshals to the UI
-    /// thread, and by the time the overlay asks, the next login may already have called
-    /// <c>Begin()</c>. Captured at the exit instead, so what the overlay shows is what ended.</para>
+    /// <para>Captured at the exit: <c>GameModeExited</c> marshals to the UI thread, and the next login
+    /// may have begun by the time the overlay asks.</para>
     /// </summary>
-    public SessionDropReason LastSessionEndReason { get; private set; } = SessionDropReason.Unknown;
+    public SessionDropReason LastSessionEndReason => _personaSessions.LastEndReason;
 
     /// <summary>The persona list the shell last gave a guided login on this connection, for the
     /// picker to offer after a reset while the shell is still refusing to list it. Null until one has
     /// been read.</summary>
-    public IReadOnlyList<PersonaSlot>? LastPersonaSlots { get; internal set; }
+    public IReadOnlyList<PersonaSlot>? LastPersonaSlots { get; private set; }
+
+    void IGuidedLoginChannel.NotePersonaSlots(IReadOnlyList<PersonaSlot> slots) => LastPersonaSlots = slots;
+
+    IReadOnlyList<PersonaSlot> IGuidedLoginChannel.OrderMostRecentFirst(IReadOnlyList<PersonaSlot> personae)
+        => PersonaRecency.OrderMostRecentFirst(personae, s => s.Name, PersonaRecency.LastStarted(DatabasePath, Host));
 
     /// <summary>The dreamword outlives a connection while the world it belongs to does - see
     /// <see cref="DreamwordCarry"/>. Shared across every connection the app makes.</summary>
@@ -753,42 +719,18 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
 
     private void BeginPersonaSession()
     {
-        // Defensive: two entries with no exit between them would otherwise strand the first row with
-        // no end. Closing it here keeps every row's span meaningful even when the parser hiccups.
-        if (_personaSessionId is not null)
-            EndPersonaSession();
-
-        _sessionEnd.Begin();
-        _personaSessionId = _store.BeginPersonaSession(
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), _host);
-        _swingLedger.OnPersonaSessionChanged(_personaSessionId);
-        _fightRecorder.OnPersonaSessionChanged(_personaSessionId);
-        _clog.OnPersonaSessionChanged(_personaSessionId);
+        _personaSessions.Begin(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), _host);
 
         // Reaching game mode proves no earlier run of this account is still playing, so any that
         // never ended is ended now. Off the Feed thread: it reads the wire table.
         _ = Task.Run(_store.CloseAbandonedRuns);
     }
 
-    private void EndPersonaSession()
+    private void OnPersonaSessionChanged(long? personaSessionId)
     {
-        LastSessionEndReason = _sessionEnd.Reason;
-        // The world is gone; the next banner names the new one. Covers a reset recognised by its
-        // landing line when the C06 C06 was not corroborated.
-        if (LastSessionEndReason == SessionDropReason.Reset)
-            _session.ClearDreamword();
-
-        if (_personaSessionId is long id)
-            _store.EndPersonaSession(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                PersonaSessionEndNote.For(LastSessionEndReason));
-
-        _personaSessionId = null;
-        _sessionEnd.Begin();
-        // Rows recorded at the shell belong to no login, and saying so is better than attributing them
-        // to the character who just left.
-        _swingLedger.OnPersonaSessionChanged(null);
-        _fightRecorder.OnPersonaSessionChanged(null);
-        _clog.OnPersonaSessionChanged(null);
+        _swingLedger.OnPersonaSessionChanged(personaSessionId);
+        _fightRecorder.OnPersonaSessionChanged(personaSessionId);
+        _clog.OnPersonaSessionChanged(personaSessionId);
     }
 
     /// <summary>
@@ -815,12 +757,6 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
     /// thread.</summary>
     public event Action<long>? ResetNumberSeen;
 
-    private void NamePersonaSession(string name)
-    {
-        if (_personaSessionId is long id && !string.IsNullOrWhiteSpace(name))
-            _store.NamePersonaSession(id, name);
-    }
-
     private void WireSessionEvents()
     {
         _session.PersonaWiped       += () => PersonaWiped?.Invoke();
@@ -829,19 +765,19 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
         // milliseconds later is the one that closes the session. Leave a note for it to pick up.
         _session.WorldResetLanded += () =>
         {
-            _sessionEnd.NoteWorldResetLanded();
+            _personaSessions.EndWatcher.NoteWorldResetLanded();
             _session.ClearDreamword();
             WorldResetLanded?.Invoke();
         };
         // Permadeath has a code of its own (C08+C13), so it is taken from the code rather than from
         // the "Not updating persona." line that accompanies it.
-        _session.PersonaWiped += _sessionEnd.NotePersonaWiped;
+        _session.PersonaWiped += _personaSessions.EndWatcher.NotePersonaWiped;
         _session.FrameClosed      += () => FrameClosed?.Invoke();
         // The parser opens a prompt container only in game mode, so this is never raised outside it
         // (GamePromptTests.PromptClosed_NeverFiresOutsideGameMode).
         _session.PromptClosed     += _wireLog.CloseUnit;
         _session.LineHandlerFaulted += ex => CrashLog.Write("LineReady", ex);
-        _session.LineReady         += l => { _sessionEnd.NoteLine(l.PlainText); NoteBannerLine(l.PlainText); _clog.OnLineReady(l); RaiseLineReady(l); };
+        _session.LineReady         += l => { _personaSessions.EndWatcher.NoteLine(l.PlainText); NoteBannerLine(l.PlainText); _clog.OnLineReady(l); RaiseLineReady(l); };
         _session.StatsUpdated       += s => { _clog.OnStatsUpdated(s); _fightRecorder.OnStatsUpdated(s); _swingLedger.OnStatsUpdated(s); StatsUpdated?.Invoke(s); };
         _session.StatusEffectsChanged += s => { _clog.OnStatusEffectsChanged(s); _fightRecorder.OnStatusEffectsChanged(s); _swingLedger.OnStatusEffectsChanged(s); StatusEffectsChanged?.Invoke(s); };
         _session.InCombatChanged     += OnSessionInCombatChanged;
@@ -854,18 +790,15 @@ public sealed class MuckaConnection : IAsyncDisposable, ILoginChannel
         };
         _session.BellReceived       += () => BellReceived?.Invoke();
         _session.GameModeEntered    += () => { _wireLog.AbandonUnit(); BeginPersonaSession(); GameModeEntered?.Invoke(); };
-        _session.GameModeExited     += () => { _wireLog.AbandonUnit(); EndPersonaSession(); GameModeExited?.Invoke(); };
+        _session.GameModeExited     += () => { _wireLog.AbandonUnit(); _personaSessions.End(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()); GameModeExited?.Invoke(); };
         _session.CharacterIdentified += n =>
         {
-            NamePersonaSession(n);
+            _personaSessions.Name(n);
 
             CharacterIdentified?.Invoke(n);
         };
-        _session.ScoreSheetRead += (total, raw) =>
-        {
-            if (_personaSessionId is long id)
-                _store.RecordScoreSheet(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), total, raw);
-        };
+        _session.ScoreSheetRead += (total, raw)
+            => _personaSessions.RecordScoreSheet(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), total, raw);
         // The ledger writes the event row; the recorder takes the total as the authoritative score for
         // any fight still open. Ledger first, so the row exists even if a consumer downstream throws.
         _session.ScoreSaved         += save =>

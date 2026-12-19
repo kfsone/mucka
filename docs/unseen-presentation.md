@@ -1,8 +1,7 @@
 # Unseen opponents: what the rail and the history show
 
-Tags follow CLAUDE.md: FACT, RULE, DECISION, EVIDENCE. Every figure below that is a measurement
-carries its conditions. The operator's worked examples are quoted in fenced blocks and are the
-authority where a sentence here seems to disagree with one.
+The operator's worked examples are quoted in fenced blocks and are the authority where a sentence
+here seems to disagree with one.
 
 ## Principle
 

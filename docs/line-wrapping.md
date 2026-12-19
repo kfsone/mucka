@@ -14,23 +14,21 @@ enforced_by: `LocalFormattingTests.EntryBytes_AreOneCommandInterrupt_ThatTurnsLo
 
 RULE The client sends the shell no terminal width: no `/T` at login, on a resize or ever, and no
 column setting in a profile or in the settings dialog. The pane wraps at
-`TerminalColumns.Effective` of what the terminal pane measures. The transport still advertises that size (NAWS,
-or a pty window change over SSH), as it always did, and nothing in the recordings shows the server
-wrapping on it.
+`TerminalColumns.Effective` of what the terminal pane measures. The transport advertises that size
+(NAWS, or a pty window change over SSH), and nothing in the recordings shows the server wrapping on it.
 enforced_by: `LocalFormattingTests.EntryBytes_NeverCarryATerminalWidth`, `LocalFormattingTests.NoSourceFileSendsATerminalWidth`
 
-DECISION The server wrapped until this change, at the width the client sent with `/T` and sent again
-whenever the window resized. Two things were rejected. Keeping `/T` and the server's wrap was
-rejected because the server wraps whatever it sends, including the replies to the client's own probes,
-which is what made those replies hard to parse. Re-sending `/T` on each resize was rejected because a
-resize then re-wrapped only text sent afterwards, and never what was on screen.
+DECISION The client wraps, not the server. Rejected: keeping `/T` and the server's wrap, because the
+server wraps whatever it sends, the replies to the client's own probes included, which made those
+replies hard to parse; and re-sending `/T` on each resize, because a resize then re-wrapped only text sent
+afterwards and never what was on screen.
 
 FACT `TerminalBuffer` stores logical lines and never wraps; the renderer wraps every line on every
 paint, and `LineWrapper.Wrap` records which rows continue the row above so that copying a wrapped
 line yields one line (`TerminalSelection.Extract`).
 
-FACT The pane's column count has no upper bound, so NAWS can now carry more than the 160 the
-client used to cap it at.
+FACT The pane's column count has a lower bound, `TerminalColumns.Min`, and no upper bound; NAWS
+carries it uncapped.
 
 ## The server's side of it
 

@@ -1,8 +1,34 @@
 using MudSharp.Models;
-using Mucka.Commands;
-using Mucka.Store;
 
-namespace Mucka.Core.GuidedLogin;
+namespace Mucka.Commands;
+
+/// <summary>What <see cref="GuidedLoginController"/> needs of a connection: the lines, mail notices,
+/// game-mode entry and drop it reacts to, the one way it answers, and where the persona list it read
+/// is kept.</summary>
+public interface IGuidedLoginChannel
+{
+    /// <summary>Every line the server sends, prompts included as partial lines.</summary>
+    event Action<StyledLine>? LineReady;
+
+    /// <summary>New mail was announced; payload is the sender.</summary>
+    event Action<string>? MailReceived;
+
+    /// <summary>Game mode has been entered.</summary>
+    event Action? GameModeEntered;
+
+    /// <summary>The connection ended without the client asking; null on a clean close by the far end.</summary>
+    event Action<Exception?>? Disconnected;
+
+    /// <summary>Sends <paramref name="line"/> and a line ending.</summary>
+    void SendLine(string line);
+
+    /// <summary>Keeps the persona list the shell gave, for a later pass on the same connection.</summary>
+    void NotePersonaSlots(IReadOnlyList<PersonaSlot> slots);
+
+    /// <summary>Called off the caller's thread; may read the database.</summary>
+    /// <returns>The personae, most recently played on this connection's host first.</returns>
+    IReadOnlyList<PersonaSlot> OrderMostRecentFirst(IReadOnlyList<PersonaSlot> personae);
+}
 
 /// <summary>Phases the guided-login state machine passes through, for UI status text.</summary>
 public enum GuidedLoginPhase
@@ -39,23 +65,29 @@ public sealed record GuidedLoginResult(
 /// <summary>
 /// Drives the MUD Shell (Option menu -&gt; persona select/create -&gt; tearoom) on behalf
 /// of a profile with Guided Login enabled, so the player can skip the manual shell dance.
-/// Runs entirely off <see cref="MuckaConnection"/>'s line/game-mode events; <see cref="MudLoginHandler"/>
+/// Runs entirely off the channel's line/game-mode events; <see cref="MudLoginHandler"/>
 /// (already wired into the connection) still owns the pre-shell login/password/client-mode steps.
 /// </summary>
 public sealed class GuidedLoginController : IDisposable
 {
-    private static readonly TimeSpan LandmarkTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan DbRetryWindow = TimeSpan.FromSeconds(6);
-    private static readonly TimeSpan DbRetryInterval = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long to wait for a shell landmark before giving up on it.</summary>
+    internal TimeSpan LandmarkTimeout { get; set; } = TimeSpan.FromSeconds(8);
+
+    /// <summary>Pace of the "p" retries while a reset is rebuilding the persona database.</summary>
+    internal TimeSpan DbRetryInterval { get; set; } = TimeSpan.FromSeconds(2);
     /// <summary>How many times to answer a persona-name prompt. Two, because the thing that eats an
     /// answer is a single unterminated FES probe left in the shell's input buffer; a name the shell
     /// genuinely will not take is refused just as firmly the second time, so there is no point
     /// spraying it. Guards against a rejection loop either way.</summary>
     private const int NamePromptAttempts = 2;
-    private const string MailSound = "sounds/mucka.mail.wav";
+    internal const string MailSound = "sounds/mucka.mail.wav";
 
-    private readonly MuckaConnection _conn;
+    private readonly IGuidedLoginChannel _conn;
     private readonly GuidedLoginOptions _options;
+    private readonly Action<string> _playSound;
+    private readonly Action<string, Exception> _onError;
     private readonly TimeSpan _playRetryWindow;
     // Start as the options say; a choice from KnownSlots replaces all three.
     private string? _preferredPersonaName;
@@ -95,15 +127,23 @@ public sealed class GuidedLoginController : IDisposable
     public event Action<string>? Failed;
     public event Action? Completed;
 
-    public GuidedLoginController(MuckaConnection conn, string? configuredPersonaName)
-        : this(conn, new GuidedLoginOptions(PreferredPersonaName: configuredPersonaName))
+    /// <param name="playSound">Plays a sound asset by name.</param>
+    /// <param name="onError">Records a fault with its context.</param>
+    public GuidedLoginController(IGuidedLoginChannel conn, string? configuredPersonaName,
+        Action<string> playSound, Action<string, Exception> onError)
+        : this(conn, new GuidedLoginOptions(PreferredPersonaName: configuredPersonaName), playSound, onError)
     {
     }
 
-    public GuidedLoginController(MuckaConnection conn, GuidedLoginOptions options)
+    /// <param name="playSound">Plays a sound asset by name.</param>
+    /// <param name="onError">Records a fault with its context.</param>
+    public GuidedLoginController(IGuidedLoginChannel conn, GuidedLoginOptions options,
+        Action<string> playSound, Action<string, Exception> onError)
     {
         _conn = conn;
         _options = options;
+        _playSound = playSound;
+        _onError = onError;
         _preferredPersonaName = string.IsNullOrWhiteSpace(options.PreferredPersonaName) ? null : options.PreferredPersonaName.Trim();
         _playRetryWindow = options.PlayRetryWindow ?? DbRetryWindow;
         _forcePersonaChoice = options.ForcePersonaChoice;
@@ -180,7 +220,7 @@ public sealed class GuidedLoginController : IDisposable
             Volatile.Write(ref _mailAnnounced, true);
             if (hadMail)
             {
-                Mucka.Audio.SoundService.PlayServerSound(MailSound);
+                _playSound(MailSound);
                 if (_preferredPersonaName is not null && !_forcePersonaChoice)
                 {
                     var dropToMenu = await AskMailAsync(_mailItems, ct).ConfigureAwait(false);
@@ -232,7 +272,7 @@ public sealed class GuidedLoginController : IDisposable
             // callers end the connection on; anything else leaves the player at a live terminal
             // sitting on the Option menu. No AbandonPersonaPrompt() here: after a fault the
             // shell's state is unknown, and "q" at the Option menu means QUIT.
-            CrashLog.Write("GuidedLoginRun", ex);
+            _onError("GuidedLoginRun", ex);
             return Cancel();
         }
     }
@@ -442,7 +482,7 @@ public sealed class GuidedLoginController : IDisposable
                 if (slots is null)
                     AbandonPersonaPrompt();   // at the name prompt, the one place "q" backs out safely
                 else
-                    _conn.LastPersonaSlots = slots;
+                    _conn.NotePersonaSlots(slots);
                 return slots;
             }
 
@@ -544,8 +584,8 @@ public sealed class GuidedLoginController : IDisposable
     /// chosen, or null when the player backed out.</summary>
     private async Task<string?> AskPersonaAsync(IReadOnlyList<PersonaSlot> slots, CancellationToken ct)
     {
-        var lastStarted = await Task.Run(() => PersonaRecency.LastStarted(_conn.DatabasePath, _conn.Host), ct).ConfigureAwait(false);
-        var ranked = PersonaRecency.OrderMostRecentFirst(slots.Where(s => !s.IsUnused), s => s.Name, lastStarted);
+        var personae = slots.Where(s => !s.IsUnused).ToList();
+        var ranked = await Task.Run(() => _conn.OrderMostRecentFirst(personae), ct).ConfigureAwait(false);
         SetPhase(GuidedLoginPhase.AwaitingPersonaChoice);
         _personaDecision = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         PersonaChoiceReady?.Invoke(new PersonaChoice(ranked, slots.Any(s => s.IsUnused), _mailItems));
@@ -684,7 +724,7 @@ public sealed class GuidedLoginController : IDisposable
     {
         Interlocked.Increment(ref _mailItems);
         if (Volatile.Read(ref _mailAnnounced))
-            Mucka.Audio.SoundService.PlayServerSound(MailSound);
+            _playSound(MailSound);
     }
 
     private void OnLineReady(StyledLine line)

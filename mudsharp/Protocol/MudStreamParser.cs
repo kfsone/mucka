@@ -251,8 +251,9 @@ public sealed class MudStreamParser
 
     // Semantic kind for the line currently being accumulated. A C1 code decoder (e.g. C09
     // speaker messages in Mud2C1Decoder) calls SetPendingKind when it recognises the line's
-    // class; it is stamped onto the StyledLine at newline and reset. Speaker messages are
-    // whole lines, so per-line reset is correct; a rare multi-line message only tags line 1 (TODO).
+    // class; it is stamped onto the StyledLine at newline and reset. It tags the line carrying
+    // the C09 code; InChatContext and _chatTextOnLine keep LineKind.Chat on server-wrapped
+    // continuation lines.
     private LineKind _pendingKind = LineKind.Normal;
     // Set by C09+C03 (tell) when the line starts, then consumed at newline to pick the
     // tell alert variant from the finished text.
@@ -296,7 +297,7 @@ public sealed class MudStreamParser
     // -- Line-start tracking ---------------------------------------------------
     // True when no text characters have been output on the current display line yet
     // (i.e. the cursor is at column 0). Mirrors Clio's column-0 rule for room-short
-    // detection (telnet.l:1218-1226: bold+GREEN at column 0 = room short description).
+    // detection (Clio telnet.l, scan_game_line: bold+GREEN at column 0 = room short description).
     //
     // Set to true:
     //   - On parser construction (start of first line).
@@ -635,7 +636,7 @@ public sealed class MudStreamParser
     /// <summary>
     /// Close the prompt-capture context (the container's C1Scope.Prompt frame unwound).
     /// PromptAllowed=true  -> show the captured prompt once as a partial line (mirrors
-    ///                       Clio's prompt_allowed gate, telnet.l:438-444).
+    ///                       the prompt_allowed flag of Clio telnet.l).
     /// PromptAllowed=false -> discard it entirely (FES-heartbeat end-of-frame marker).
     /// </summary>
     internal void ClosePromptContext()
@@ -976,7 +977,7 @@ public sealed class MudStreamParser
                 if (plainTextLine)
                     EmitProbeHint(StaleStats.Inventory);
                 // Fire RoomShortReady only when C02+C01 appeared at line start on this line
-                // (mirrors Clio telnet.l:1218-1226: bold+GREEN at column 0 = room short desc).
+                // (mirrors Clio telnet.l, scan_game_line: bold+GREEN at column 0 = room short desc).
                 // Mid-line room-name mentions (e.g. "look around" exits) do not set the flag.
                 if (_pendingRoomShort)
                 {
@@ -1465,7 +1466,7 @@ public sealed class MudStreamParser
             case ParserState.Ff1:
                 if (b == 0xFF)
                 {
-                    // Bare FF FF: C255 rule - pop color stack (cf Clio telnet.l:1040)
+                    // Bare FF FF: C255 rule - pop color stack (cf the {C255} rule of Clio telnet.l)
                     C1.PopColor();
                     _state = ParserState.Normal;
                 }

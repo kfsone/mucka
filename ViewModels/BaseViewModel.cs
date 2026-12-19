@@ -33,8 +33,7 @@ public abstract class BaseViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Sets the backing field and, if it changed, raises PropertyChanged for the property
-    /// itself plus each additional dependent property in <paramref name="also"/>.
+    /// As <see cref="Set{T}"/>, also raising PropertyChanged for each name in <paramref name="also"/>.
     /// </summary>
     protected bool SetAndNotify<T>(ref T field, T value, string[] also, [CallerMemberName] string? name = null)
     {

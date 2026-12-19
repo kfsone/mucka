@@ -83,7 +83,7 @@ public static class MauiProgram
 #endif
 
 #if WINDOWS
-        if (CommandLineArgs.Current.LogPath is { } logPath)
+        if (LaunchArgs.Current.LogPath is { } logPath)
         {
             var writer = new StreamWriter(logPath, append: false) { AutoFlush = true };
             Trace.Listeners.Add(new TextWriterTraceListener(writer, "mucka-file-log"));

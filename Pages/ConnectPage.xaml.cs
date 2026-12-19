@@ -1,5 +1,6 @@
+using Mucka.Audio;
+using Mucka.Commands;
 using Mucka.Core;
-using Mucka.Core.GuidedLogin;
 using Mucka.ViewModels;
 
 namespace Mucka.Pages;
@@ -454,7 +455,8 @@ public partial class ConnectPage : ContentPage
     private async Task<GuidedLoginResult> RunGuidedLoginOverlayAsync(
         MuckaConnection conn, Profile profile, Func<GamePage> buildGamePage)
     {
-        var controller = new GuidedLoginController(conn, profile.GuidedLoginPersona);
+        var controller = new GuidedLoginController(conn, profile.GuidedLoginPersona,
+            SoundService.PlayServerSound, CrashLog.Write);
         var vm = new GuidedLoginViewModel(controller);
         GuidedLoginPage? page = null;
         try
@@ -480,15 +482,15 @@ public partial class ConnectPage : ContentPage
             if (result.CredentialsRejected)
             {
                 await DisplayAlertAsync(
-                    "Login Failed",
-                    $"{result.FailureReason}\n\nCheck them with Edit on the profile's menu.",
+                    "Account not accepted",
+                    $"{result.FailureReason}\n\nCheck the account ID and password with Edit on the profile's menu.",
                     "OK");
             }
             else if (result.Outcome == GuidedLoginOutcome.Failed && result.FailureReason != null)
             {
                 await DisplayAlertAsync(
-                    "Persona Login Failed",
-                    $"{result.FailureReason}\n\nYou may want to disable Persona Login for this profile and log in manually.",
+                    "Could not enter the game",
+                    $"{result.FailureReason}\n\nTick Manual with Edit on the profile's menu and choose your persona yourself.",
                     "OK");
             }
             return result;

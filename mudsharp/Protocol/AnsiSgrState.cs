@@ -19,9 +19,8 @@ internal sealed class AnsiSgrState
     private readonly StringBuilder _paramBuf = new(32);
 
     /// <summary>
-    /// Feed a single byte to the SGR state machine.
-    /// <paramref name="state"/> is the parser's current state (what triggered this call).
-    /// Returns the next <see cref="ParserState"/> the outer parser should enter.
+    /// Feeds one byte to the SGR state machine in <paramref name="state"/>; returns the outer parser's
+    /// next state.
     /// </summary>
     internal ParserState ProcessByte(byte b, ParserState state)
     {

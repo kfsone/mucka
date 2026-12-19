@@ -7,7 +7,6 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Linq;
 using System.Windows.Input;
 using Mucka.Combat;
 using Mucka.Ui;
@@ -40,8 +39,8 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
     private bool _namesOnly;
     private int  _maxOnline;
     private int  _forgetWindowMinutes;
-    // UTC time the last FEW response completed - the "last seen" baseline for players who drop
-    // off it, and the gap used to low-clamp an overdue FEW's Recent lifetimes.
+    // UTC time the last FEW response completed: the "last seen" baseline for players who drop off it,
+    // and the gap that low-clamps an overdue FEW's Recent lifetimes.
     private DateTime _lastFewCompleteUtc;
     // Source of truth for the Recent list (side-panel only). RecentGroups is the grouped view.
     private readonly List<WhoEntry> _recent = new();
@@ -340,11 +339,9 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
     public bool HasCombatData => _hasCombatData;
     public bool NoCombatData => !_hasCombatData;
 
-    /// <summary>Whether the Combat Rail is available on this platform at all. Desktop only: the
-    /// panel's supporting logic (window resize, tick sweep, metronome, pulse wiring) was built for a
-    /// desktop window that can grow to make room for it, not a phone-sized screen. Drives both the overflow-menu entry's visibility and
-    /// <see cref="IsCombatPanelVisible"/>'s own setter, so there is one place that decides this
-    /// rather than the menu and the panel disagreeing.</summary>
+    /// <summary>Whether the Combat Rail is available on this platform: desktop only (window resize,
+    /// tick sweep, metronome and pulse wiring assume a desktop window). Drives the overflow-menu
+    /// entry's visibility and <see cref="IsCombatPanelVisible"/>'s setter.</summary>
     [SuppressMessage("Performance", "CA1822:Mark members as static",
         Justification = "Bound from XAML ({Binding SidePanel.IsCombatRailSupported}); a binding cannot resolve a static member.")]
     public bool IsCombatRailSupported =>
@@ -354,12 +351,10 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
         true;
 #endif
 
-    /// <summary>Whether the Combat Rail (the new right-edge panel) is shown. Toggled from the
-    /// overflow menu's "Combat" entry and, when it changes, by GamePage resizing the window
-    /// by the panel's own width (docs/combat-panel-design.md, window policy) - never by anything else; this property
-    /// does not change on combat start/end, only on an explicit toggle. Refuses to become true at
-    /// all when <see cref="IsCombatRailSupported"/> is false, so no future caller can light up an
-    /// unmanaged panel on a platform its supporting logic was never built for.</summary>
+    /// <summary>Whether the Combat Rail (right-edge panel) is shown. Toggled from the overflow menu's
+    /// "Combat" entry; GamePage then resizes the window by the panel width
+    /// (docs/combat-panel-design.md, window policy). Does not change on combat start/end. Stays false
+    /// when <see cref="IsCombatRailSupported"/> is false.</summary>
     public bool IsCombatPanelVisible
     {
         get => _isCombatPanelVisible;
@@ -367,18 +362,13 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
     }
 
     /// <summary>
-    /// The Combat Rail's whole frame state: threat, opposition roster, and the survival numbers
-    /// behind both. The render surface composes its own layout from this and inherits layout from
-    /// nowhere else - the direct fix for a canvas that previously drew a text formatter's
-    /// pre-composed lines verbatim, so the signal that mattered most was never composed for the
-    /// canvas at all.
+    /// Combat Rail frame state: threat, opposition roster and the survival numbers behind both. The
+    /// render surface composes its own layout from it.
     /// </summary>
     public CombatLiveView Live => _live;
 
     /// <summary>
-    /// Whether the combat metronome clicks once per tick. **On by default** - the beat is the point,
-    /// and a feature that has to be found and switched on every session is a feature nobody uses.
-    /// Session-scoped: not yet persisted to mucka.ini, so switching it off lasts only until restart.
+    /// Whether the combat metronome clicks each tick. Default on; not persisted to mucka.ini.
     /// </summary>
     public bool IsCombatMetronomeEnabled
     {
@@ -387,9 +377,7 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
     }
     private bool _isCombatMetronomeEnabled = true;
 
-    /// <summary>Toggles the metronome and hands focus straight back to the command box. The
-    /// focus hand-back is not optional - Invariant #0 - and is why this is a command on the view
-    /// model rather than a click handled inside the canvas.</summary>
+    /// <summary>Toggles the metronome and returns focus to the command box (Invariant #0).</summary>
     public void ToggleCombatMetronome()
     {
         IsCombatMetronomeEnabled = !IsCombatMetronomeEnabled;
@@ -397,15 +385,9 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
     }
 
     /// <summary>
-    /// Whether the rail prints damage floats - the small "5-9" / "-7" / "Miss" that rises off an
-    /// opponent's slot or the stamina seal and fades. **On by default**, like the metronome and for
-    /// the same reason.
-    ///
-    /// <para>Session-scoped, matching every other rail option: the metronome is not persisted
-    /// either, and the overflow menu's Side Panel/Onlines/Compass rows are explicit that they flip
-    /// live visibility only. See <see cref="CombatFloatRaised"/> for what is being suppressed - the
-    /// event simply is not raised, so with floats off the whole feature costs a bool test per combat
-    /// line.</para>
+    /// Whether the rail prints damage floats ("5-9", "-7", "Miss") that rise off an opponent's slot
+    /// or the stamina seal. Default on; not persisted. When off, <see cref="CombatFloatRaised"/> is
+    /// not raised.
     /// </summary>
     public bool IsCombatFloatsEnabled
     {
@@ -414,8 +396,7 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
     }
     private bool _isCombatFloatsEnabled = true;
 
-    /// <summary>Toggles the floats and hands focus straight back to the command box (Invariant #0),
-    /// exactly as <see cref="ToggleCombatMetronome"/> does.</summary>
+    /// <summary>Toggles the floats and returns focus to the command box (Invariant #0).</summary>
     public void ToggleCombatFloats()
     {
         IsCombatFloatsEnabled = !IsCombatFloatsEnabled;
@@ -423,9 +404,8 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
     }
 
     /// <summary>
-    /// Whether the Combat Rail draws its two stat rows and the exchange spark. Unlike the floats and
-    /// the metronome beside it, this one is PERSISTED (mucka.ini, global - see
-    /// <c>Mucka.Core.Profile.ShowCombatStats</c>) and it changes the panel's WIDTH - the host
+    /// Whether the Combat Rail draws its two stat rows and the exchange spark. Persisted (mucka.ini,
+    /// global; see <c>Mucka.Core.Profile.ShowCombatStats</c>) and changes the panel width; the host
     /// re-sizes the Border and the window from <see cref="CombatStatsChanged"/>.
     /// </summary>
     public bool IsCombatStatsEnabled
@@ -627,8 +607,8 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
     /// been seen. Never consulted once <see cref="Mucka.Combat.TickPhase"/> holds a sample.</summary>
     private DateTime? _combatStartGuessUtc;
 
-    /// <summary>Session-scoped, on purpose - it is not reset per encounter. Reset only belongs to a
-    /// genuinely different lattice (another server), not to another fight.</summary>
+    /// <summary>Session-scoped: not reset per encounter, only for a different lattice (another
+    /// server).</summary>
     private readonly Mucka.Combat.TickPhase _tickPhase = new();
 
     private static bool IsSwing(CombatEventKind kind) => kind
@@ -889,9 +869,8 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
 
     private void RefreshCombatDisplay(DateTime nowUtc)
     {
-        // Session totals still render with no encounter on screen, so this is no longer gated on
-        // _hasCombatData - the panel reports the session's running tally between fights instead of
-        // going blank.
+        // Session totals render with no encounter on screen, so this is not gated on _hasCombatData:
+        // between fights the panel reports the session's running tally instead of going blank.
         //
         // Snapshot once and hand it down to ResolveHistory instead of letting each spot call
         // _combatStats.Snapshot() again - Snapshot() allocates a fresh FightSnapshot per active
@@ -1383,8 +1362,8 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
     /// <summary>Toggles the Combat Rail's stat rows - the hamburger's "Stats" row.</summary>
     public ICommand ToggleCombatStatsCommand { get; }
 
-    /// <summary>Raised when an interaction should hand keyboard focus back to the input box.
-    /// Opening the About dialog deliberately does not raise it - focus belongs to the dialog.</summary>
+    /// <summary>Raised when an interaction should hand keyboard focus back to the input box. Opening
+    /// the About dialog does not raise it.</summary>
     public event Action? RequestFocus;
 
     public SidePanelViewModel()
@@ -1459,14 +1438,12 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
         };
     }
 
-    // UI-thread dispatcher, captured from the host. Used only for one-shot DispatchDelayed calls
-    // that remove a who-entry AFTER its GPU fade-out finishes (see OnFewListComplete) - NOT a
-    // repeating animation tick. All visual fading runs on the compositor via behaviors.
+    // UI-thread dispatcher, captured from the host. Runs the one-shot DispatchDelayed calls that
+    // remove a who-entry after its compositor fade-out finishes (see OnFewListComplete).
     private IDispatcher? _dispatcher;
 
-    /// <summary>Captures the UI-thread dispatcher (call once on the UI thread after game-mode is
-    /// entered). Named for call-site compatibility - it no longer starts any timer.</summary>
-    public void InitializeFadeTimer(IDispatcher dispatcher) => _dispatcher = dispatcher;
+    /// <summary>Stores the UI-thread dispatcher for the delayed who-entry removals.</summary>
+    public void SetDispatcher(IDispatcher dispatcher) => _dispatcher = dispatcher;
 
     // -- Room name -------------------------------------------------------------
 
@@ -1629,12 +1606,9 @@ public sealed class SidePanelViewModel : BaseViewModel, IDisposable
     /// The persona occupying this session, from MudSession.CharacterIdentified - the same post-login
     /// handshake FightHistoryRecorder stamps its rows with.
     ///
-    /// <para><b>NOTHING ELSE IS RESET HERE, and that is deliberate.</b> The dead strip is a record of
-    /// what this SITTING has killed - it survives a persona switch, a world reset, and a hop to a
-    /// different server: it answers "what have I been doing", not "what has this character done". It
-    /// lives as long as the app run and is deliberately not persisted past it.</para>
-    ///
-    /// <para>Session TOTALS likewise carry: they are the client's own "this sitting" tally.</para>
+    /// <para>Nothing else is reset here. The dead strip records what this sitting has killed; it
+    /// survives a persona switch, a world reset and a change of server, and is not persisted past the
+    /// app run. Session totals carry likewise.</para>
     /// </summary>
     public void OnCharacterIdentified(string name)
     {

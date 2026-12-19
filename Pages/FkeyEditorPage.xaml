@@ -678,7 +678,7 @@
                     <!-- Dreamword pill size offset -->
                     <pages:FieldRow Stacked="{Binding StackedFields}">
                         <Label Text="Dreamword Pill Size" TextColor="#888888" FontSize="{core:ScaledFont 13}" VerticalOptions="Center"
-                               ToolTipProperties.Text="Adjusts the dreamword chip font size relative to the base. Range: -2 to +4"/>
+                               ToolTipProperties.Text="Text size of the dreamword pill, -2 to +4."/>
                         <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
                             <Button Text="&#x2212;" Command="{Binding DecrDisplayDreamwordOffsetCommand}"
                                     BackgroundColor="#2d333b" TextColor="#cccccc"
@@ -697,7 +697,7 @@
 
                     <!-- - Chat colours - -->
                     <Label Text="Chat colours" TextColor="#58a6ff" FontSize="{core:ScaledFont 13}" FontAttributes="Bold"/>
-                    <Label Text="For everyone's lines. Emotes is who did it, and acts and emotes; the others are the quoted words. A shout or a tell is its own colour from end to end. The ... button opens a row's sliders, its italic, bold and dim for your own messages and other people's, and its examples."
+                    <Label Text="Emotes colours who did it and the action; Say colours the quoted words. A shout or a tell is its own colour from end to end. The ... button opens a row's sliders, its italic, bold and dim for your own messages and other people's, and its examples."
                            TextColor="#555555" FontSize="{core:ScaledFont 11}" FontAttributes="Italic"/>
 
                     <!-- The theme, then the four colours close together under it: label, hex, swatch, and the
@@ -801,7 +801,7 @@
                                   Color="#1f6feb" VerticalOptions="Center"/>
                         <Label Grid.Column="1" Text="Show online"
                                TextColor="#888888" FontSize="{core:ScaledFont 13}" VerticalOptions="Center"
-                               ToolTipProperties.Text="Show the Online section (FEW). When disabled, the online list is not requested from the server."/>
+                               ToolTipProperties.Text="Show who is online."/>
                     </Grid>
 
                     <!-- Sub-settings for Show Online (indent 28dp to align with label) -->
@@ -847,7 +847,7 @@
                                       Color="#1f6feb" VerticalOptions="Center"/>
                             <Label Grid.Column="1" Text="Float"
                                    TextColor="#888888" FontSize="{core:ScaledFont 13}" VerticalOptions="Center"
-                                   ToolTipProperties.Text="Default the Online list to a floating panel instead of docked in the side panel. Changing this also moves the panel now if it still matches the saved default; if you've manually floated/docked it since, the live panel is left as-is."/>
+                                   ToolTipProperties.Text="Show Online as a floating panel by default. A panel you have already moved stays where it is."/>
                         </Grid>
 
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -865,7 +865,7 @@
                                   Color="#1f6feb" VerticalOptions="Center"/>
                         <Label Grid.Column="1" Text="Inventory"
                                TextColor="#888888" FontSize="{core:ScaledFont 13}" VerticalOptions="Center"
-                               ToolTipProperties.Text="Show the Carrying section (FEI inventory half)."/>
+                               ToolTipProperties.Text="Show what you are carrying."/>
                     </Grid>
 
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -873,7 +873,7 @@
                                   Color="#1f6feb" VerticalOptions="Center"/>
                         <Label Grid.Column="1" Text="Items here"
                                TextColor="#888888" FontSize="{core:ScaledFont 13}" VerticalOptions="Center"
-                               ToolTipProperties.Text="Show the Here section (FEI room-items half). When both Inventory and Items here are disabled, FEI is not requested from the server."/>
+                               ToolTipProperties.Text="Show the items in your room."/>
                     </Grid>
 
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -893,7 +893,7 @@
                                       Color="#1f6feb" VerticalOptions="Center"/>
                             <Label Grid.Column="1" Text="Float"
                                    TextColor="#888888" FontSize="{core:ScaledFont 13}" VerticalOptions="Center"
-                                   ToolTipProperties.Text="Default the compass to a floating panel instead of docked in the side panel. Changing this also moves the panel now if it still matches the saved default; if you've manually floated/docked it since, the live panel is left as-is."/>
+                                   ToolTipProperties.Text="Show the compass as a floating panel by default. A panel you have already moved stays where it is."/>
                         </Grid>
 
                     </VerticalStackLayout>
@@ -914,7 +914,7 @@
                     <Label Text="Local Data backups" TextColor="#58a6ff" FontSize="{core:ScaledFont 13}" FontAttributes="Bold"/>
 
                     <Label TextColor="#cccccc" FontSize="{core:ScaledFont 13}"
-                           Text="Mucka keeps a history of your game sessions and sometimes has to reorganize it. When a change is risky, it can back up your history first. How eager should it be?"/>
+                           Text="Mucka keeps a history of your game sessions and sometimes has to reorganize it. When a change is risky, it can back up your history first. How often?"/>
 
                     <VerticalStackLayout Spacing="0">
                         <RadioButton GroupName="backups" Content="Startup" TextColor="White" FontSize="{core:ScaledFont 13}"
@@ -925,26 +925,26 @@
                         <RadioButton GroupName="backups" Content="Hourly" TextColor="White" FontSize="{core:ScaledFont 13}"
                                      IsChecked="{Binding BackupHourly, Mode=TwoWay}"/>
                         <Label Margin="32,0,0,10" TextColor="#888888" FontSize="{core:ScaledFont 12}"
-                               Text="Skip it if the last backup is under an hour old."/>
+                               Text="Skip it if the last backup is less than 1 hour old."/>
 
                         <RadioButton GroupName="backups" Content="Daily" TextColor="White" FontSize="{core:ScaledFont 13}"
                                      IsChecked="{Binding BackupDaily, Mode=TwoWay}"/>
                         <Label Margin="32,0,0,10" TextColor="#888888" FontSize="{core:ScaledFont 12}"
-                               Text="Skip it if the last backup is under a day old."/>
+                               Text="Skip it if the last backup is less than 1 day old."/>
 
                         <RadioButton GroupName="backups" Content="Weekly" TextColor="White" FontSize="{core:ScaledFont 13}"
                                      IsChecked="{Binding BackupWeekly, Mode=TwoWay}"/>
                         <Label Margin="32,0,0,10" TextColor="#888888" FontSize="{core:ScaledFont 12}"
-                               Text="Skip it if the last backup is under a week old."/>
+                               Text="Skip it if the last backup is less than 1 week old."/>
 
                         <RadioButton GroupName="backups" Content="LEEEEEEROOOOY! (never)" TextColor="White" FontSize="{core:ScaledFont 13}"
                                      IsChecked="{Binding BackupNever, Mode=TwoWay}"/>
                         <Label Margin="32,0,0,10" TextColor="#888888" FontSize="{core:ScaledFont 12}"
-                               Text="No backups. You just want to play MUD."/>
+                               Text="No backups."/>
                     </VerticalStackLayout>
 
                     <Label TextColor="#555555" FontSize="{core:ScaledFont 11}" FontAttributes="Italic"
-                           Text="Backups only happen before a risky change, never on a timer."/>
+                           Text="Backups happen before a risky change, not on a timer."/>
 
                 </VerticalStackLayout>
             </ScrollView>

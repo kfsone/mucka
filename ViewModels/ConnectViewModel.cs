@@ -8,7 +8,7 @@ namespace Mucka.ViewModels;
 
 public sealed class ConnectViewModel : BaseViewModel
 {
-    private readonly CommandLineArgs _cmdArgs = CommandLineArgs.Current;
+    private readonly Mucka.Commands.CommandLineArgs _cmdArgs = LaunchArgs.Current;
 
     // Picking a profile reads its remembered password straight away, except where reading it is what
     // asks the player for permission: the Mac keychain prompts on first use, so there it waits until
@@ -647,7 +647,7 @@ public sealed class ConnectViewModel : BaseViewModel
             {
                 if (PasswordRequired == null)
                 {
-                    StatusText = "Password required. Please enter your password.";
+                    StatusText = "Enter your password.";
                     HasError = true;
                     return;
                 }
@@ -953,7 +953,7 @@ public sealed class ConnectViewModel : BaseViewModel
                 {
                     _passwordFetchFailed = true;
                     Password = string.Empty;
-                    StatusText = "Password could not be retrieved from secure storage. Please re-enter your password or check your device security settings.";
+                    StatusText = "Mucka could not read your saved password. Type it again.";
                     HasError = true;
                 }
                 return;

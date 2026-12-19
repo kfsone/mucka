@@ -1,10 +1,10 @@
 # Font setup
 
-How big the text is, and the pages that ask. The UI font scale has a step for every whole number
-from `UiFontScale.Min` to `UiFontScale.Max`, the side panel widens with it, and on first launch a
-plain size picker and then the Text Wizard ask the player to choose the UI step, the Game Font and
-the chat colours, with live examples. Separately, the app window opens before anything slow
-happens at start-up, including `-import`.
+Text size and window start-up. The UI font scale has a step for every whole number from
+`UiFontScale.Min` to `UiFontScale.Max`, and the side panel widens with it. On first launch a plain
+size picker and then the Text Wizard ask the player to choose the UI step, the Game Font and the
+chat colours, with live examples. The app window opens before anything slow happens at start-up,
+including `-import`.
 
 ## The problem
 
@@ -76,7 +76,7 @@ most of the screen.
 
 ### The Text Wizard
 
-FACT `FontSetupPage` is headed "Mucka Text Wizard (pun intended)" with Skip / Cancel and "Looks
+FACT `FontSetupPage` is headed "Mucka Text Wizard" with Skip / Cancel and "Looks
 good" beside the heading, "Choose basic display settings to start!" below it, and the logo filling
 the window faintly behind. Top to bottom:
 
@@ -98,9 +98,10 @@ large Game Font the top of the sample scrolls out of view; the window growing af
 what keeps that rare.
 
 FACT While the pointer is on the "Mucka text size" row the status bar and the who list are outlined
-in yellow and the terminal fades to `FontSetupPage.FadedOpacity`; on the game rows the terminal is outlined and the rest
-fades. The game rows keep it while the theme drop-down is open. Each outline is a border of `FontSetupPage.OutlineStroke` that is
-always there in the colour behind it, so showing it moves nothing.
+in yellow and the terminal fades to `FontSetupPage.FadedOpacity`; on the game rows the terminal is
+outlined and the rest fades. The game rows keep it while the theme drop-down is open. Each outline is
+a border of `FontSetupPage.OutlineStroke`, drawn in the colour behind it when not highlighted, so
+showing it moves nothing.
 
 FACT The UI step applies to the whole app as the buttons are pressed (`UiFontScaleState.Step` is
 live), so the mock's status bar and who list follow it; the page's own words and buttons stay at
@@ -131,10 +132,9 @@ panels" (concrete but partial; kept in the hint instead). A value on its own ("D
 did not read as a size to a first-time viewer, and - / + buttons did not say what they changed, so
 each is a slider from "Tiny" to "Large" with "Size: Default" (or "+2") beside it.
 
-DECISION The examples are real components fed mock data. Hand-drawn look-alikes were rejected: they
-go stale the first time the real thing is restyled, and then the page lies. Moving the whole status
-bar out of `GamePage.xaml` was also rejected: its bindings run through `GameViewModel` and no test
-checks a XAML binding path.
+DECISION The examples are real components fed mock data. Rejected: hand-drawn look-alikes, which go
+stale when the real thing is restyled, and moving the whole status bar out of `GamePage.xaml`, whose
+bindings run through `GameViewModel` and no test checks a XAML binding path.
 
 ### When they appear
 

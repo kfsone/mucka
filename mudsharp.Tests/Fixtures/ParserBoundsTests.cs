@@ -13,7 +13,7 @@ public class ParserBoundsTests
 {
     private const byte Iac = 0xFF;
 
-    /// <summary>A C1 payload of FF-then-not-FF pairs is accumulated by a path no cap used to cover. Cut,
+    /// <summary>A C1 payload of FF-then-not-FF pairs accumulates until the buffer's cap. Cut,
     /// the parser is back in plain text when the real terminator arrives, which then pops a colour
     /// frame and sounds nothing; uncut, the terminator would dispatch the C06 code over the whole
     /// payload and play its sound.</summary>

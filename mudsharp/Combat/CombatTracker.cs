@@ -11,15 +11,14 @@ namespace MudSharp.Combat;
 /// "The X drops dead, poisoned..." and "The X has just passed on." arrive as bare untagged text at
 /// base scope.
 ///
-/// <para>The prose is what identifies WHICH creature, and there is no substitute for it. But the C1
-/// code is what says what happened: <see cref="LineKind.FightEnd"/> (C08.10/11/12) says a fight
-/// ended AT ALL, and it has been right every time the prose was not. A sentence the wire shows
+/// <para>The C1 code says what happened and the prose says which creature.
+/// <see cref="LineKind.FightEnd"/> (C08.10/11/12) says that a fight ended. A sentence the wire shows
 /// always coded (start, hit, miss, they-hit, they-missed, kill, killed-you, creature flee, diagnose,
 /// the withdraw offers, the fight-end acknowledgement, the health rungs) is read only under its code
 /// (<see cref="Coded"/>). A sentence the game sends with no code (weapon, guard, item-move, the
 /// poison death and "has just passed on") is read only when the line holds none
-/// (<c>StyledLine.HasNoCode</c>). Authority from the code, identity from the text; the observed
-/// carriage of each sentence is in <see cref="Code"/>.</para>
+/// (<c>StyledLine.HasNoCode</c>). The observed carriage of each sentence is in
+/// <see cref="Code"/>.</para>
 ///
 /// <para>A text a player can have typed (<see cref="StyledLine.IsPlayerAuthored"/>) feeds nothing,
 /// and neither does the server's echo of a typed command, which arrives uncoded: a typed sentence is
@@ -28,27 +27,21 @@ namespace MudSharp.Combat;
 /// false for it. That flag also covers a few server texts that end that way (terminal-width notices,
 /// mail notice, banner and menu).</para>
 ///
-/// <para><b>What this class deliberately does NOT do:</b> it does not attempt to reconstruct
-/// per-fight damage/DPS/duration aggregates. This tracker's job is just to answer, live, "are we
-/// in combat right now" and "what combat line just happened", so a ClogWriter can record the raw
-/// stream faithfully for later offline analysis.</para>
+/// <para>Answers "is the player in combat" and "what combat line just happened"; per-fight aggregates
+/// are built elsewhere.</para>
 ///
-/// <para><b>Every end is printed inside a SINGLE frame</b> - one prompt to the next - always. That
-/// guarantee is load-bearing here: it is the
-/// reason this class needs no timer, no idle window and no "lull" state to decide a fight is over.
-/// The terminator line is never separated from its fight by a frame boundary, so whatever the frame
-/// says is the whole answer, and a fight that has not been ended by a line in the frame really is
-/// still running.
+/// <para>A fight end is decided from the lines of one frame (prompt to prompt), so the class has no
+/// timer, idle window or lull state. This assumes every end arrives within one frame.
 ///
 /// <list type="table">
 /// <item><term>1. Kill</term><description>"You have killed the X." - per-creature.</description></item>
 /// <item><term>2. Creature fled</term><description>"The X has fled by going &lt;dir&gt;." - per-creature; it left the room.</description></item>
-/// <item><term>3. Creature flee failed</term><description>"The X has fled by trying to go &lt;dir&gt;." - per-creature; it did NOT leave, but the fight is over.</description></item>
+/// <item><term>3. Creature flee failed</term><description>"The X has fled by trying to go &lt;dir&gt;." - per-creature; it did not leave, but the fight is over.</description></item>
 /// <item><term>4. Player fled</term><description>"You have fled by going &lt;dir&gt;." - zeroes the fight count.</description></item>
 /// <item><term>5. Player flee failed</term><description>"You have fled by trying to go &lt;dir&gt;." - zeroes the fight count anyway.</description></item>
-/// <item><term>6. Withdraw</term><description>"The X withdraws from your fight, and so do you." / "You withdraw from your fight with someone, and that person does too." - per-creature; an agreement with ONE creature, worded from whichever side accepted.</description></item>
+/// <item><term>6. Withdraw</term><description>"The X withdraws from your fight, and so do you." / "You withdraw from your fight with someone, and that person does too." - per-creature; an agreement with one creature, worded from whichever side accepted.</description></item>
 /// <item><term>7. Player died</term><description>"The X has killed you." / "You have been killed by ..." - zeroes the fight count. Permadeath.</description></item>
-/// <item><term>8. You lose the creature</term><description>"The X drops dead, poisoned..." - per-creature; it died without the player landing the last blow, so no kill line is printed at all. An OPEN family (see <see cref="FightOutcome.NoMore"/>): poison is the member observed, other causes are expected to be worded differently.</description></item>
+/// <item><term>8. You lose the creature</term><description>"The X drops dead, poisoned..." - per-creature; it died without the player landing the last blow, so no kill line is printed at all. An open family (see <see cref="FightOutcome.NoMore"/>): poison is the member observed.</description></item>
 /// </list></para>
 ///
 /// <para>1-3, 6 and 8 close only the creature they name. 4, 5 and 7 are the player's own state changing
@@ -56,42 +49,31 @@ namespace MudSharp.Combat;
 /// </para>
 ///
 /// <para><see cref="NoteRoomChanged"/> is the backstop for an end whose wording this class does not
-/// yet recognise, and it is deliberately loud when it fires.</para>
+/// recognise yet; it is loud when it fires.</para>
 ///
-/// <para><b>An opponent need not have a name.</b> MUD2 writes "someone" in place of the creature in
-/// every sentence it would otherwise have named - because the creature turned invisible, or because
-/// the player was blinded - and it does so without changing anything else about the sentence or its
-/// C1 code. The whole family is matched in both forms; <see cref="NpcObject"/> carries the evidence.
-/// An anonymous line never names anyone: it goes to the encounter's one unseen group
-/// (<see cref="AnonymousOpponent.Group"/>), kept by an <see cref="UnseenBook"/> per encounter, which
-/// owns the rules of docs/unseen-presentation.md. An unnamed fight is a fight, and the ends of one
-/// still have to close it.</para>
+/// <para>MUD2 writes "someone" in place of the creature in every sentence it would otherwise have
+/// named, because the creature turned invisible or the player was blinded, without changing the
+/// sentence or its C1 code. The whole family is matched in both forms
+/// (<see cref="NpcObject"/> carries the evidence). An anonymous line goes to the encounter's one
+/// unseen group (<see cref="AnonymousOpponent.Group"/>), kept by an <see cref="UnseenBook"/> per
+/// encounter under docs/unseen-presentation.md; ends of an unnamed fight close it.</para>
 ///
-/// <para><b>A new encounter can begin in the same frame.</b> Nothing here waits for a frame to end
-/// before opening the next encounter, and it must not: MUD2 will happily kill the last creature of one
-/// encounter and have the next thing turn on the player in the same output. <see cref="Begin"/> keeps
-/// one encounter open for as long as any fight is active and <see cref="Ending"/> closes it the moment the
-/// last one ends, so consecutive engagements are consecutive encounters - which is what they are,
-/// each with its own attack command and its own weapon selection.</para>
+/// <para>A new encounter can begin in the same frame: MUD2 can kill the last creature of one
+/// encounter and have the next turn on the player in the same output. <see cref="Begin"/> keeps one
+/// encounter open while any fight is active and <see cref="Ending"/> closes it when the last fight
+/// ends, so consecutive engagements are consecutive encounters, each with its own attack command and
+/// weapon selection.</para>
 ///
-/// <para><b>Weapons are not slots.</b> A weapon is ordinary inventory burden. Each creature - the
-/// player included - selects one that applies to every creature it swings at for the rest of that
-/// encounter, until it is dropped, breaks, or is changed. Selection is not free mid-fight: a redundant
-/// re-issue is still charged as a change and can drop the player's guard (see
-/// <see cref="WeaponAlreadyInUse"/>). Nothing about a weapon survives into the next encounter.</para>
+/// <para>Each creature, the player included, selects a weapon that applies to every creature it swings
+/// at for the rest of the encounter, until it is dropped, breaks or is changed. A redundant re-issue
+/// is charged as a change and can drop the player's guard (see <see cref="WeaponAlreadyInUse"/>).</para>
 ///
-/// <para><b>The "pass" tick:</b> MUD2 gives no textual signal at all for a combat tick where a
-/// participant chose not to attack - solo combat can go silent for 90+ seconds with no hit/miss/pass
-/// message of any kind. We do not fabricate a synthetic pass event; a clog's own event timestamps
-/// make the real silence visible for later statistical analysis across many clogs.</para>
+/// <para>EVIDENCE: MUD2 gives no text for a combat tick on which a participant did not attack; solo
+/// combat can go silent for 90+ seconds. No pass event is raised.</para>
 ///
-/// <para><b>Internally locked.</b> <see cref="Observe"/> and <see cref="ForceEnd"/> are
-/// called from the parser Feed thread (and, for ForceEnd, occasionally a pool thread via
-/// MudSession.Dispose's async path) - a session teardown racing an in-flight Feed() could otherwise
-/// run both concurrently against this class's unsynchronized fields. A single <see cref="_gate"/>
-/// lock serializes the two entry points; contention is negligible (ForceEnd fires once per session
-/// at most, Observe only on real combat lines). Consumers still marshal events to their own UI
-/// thread themselves - this lock only protects this class's own state.</para>
+/// <para><see cref="Observe"/> and <see cref="ForceEnd"/> lock <see cref="_gate"/>; ForceEnd can arrive
+/// on a pool thread (MudSession.Dispose's async path) while Feed is in flight. The lock covers this
+/// class's own state; consumers marshal events to their UI thread.</para>
 /// </summary>
 public sealed class CombatTracker
 {
@@ -136,11 +118,11 @@ public sealed class CombatTracker
     }
 
     /// <summary>
-    /// Whether <paramref name="line"/> holds <paramref name="expected"/>: the C1 code comes first, and
-    /// the prose only names WHICH creature. For a sentence the wire shows always coded (see
-    /// <see cref="Code"/>) a line without the code is not read.
-    /// The server echoes the player's own typed command uncoded, so a typed
-    /// <c>You hit the rat17 (999-999).</c> arrives with no code and must not count as a hit.
+    /// Whether <paramref name="line"/> holds <paramref name="expected"/>: the C1 code decides and the
+    /// prose names which creature. For a sentence the wire shows always coded (see
+    /// <see cref="Code"/>) a line without the code is not read. The server echoes a typed command
+    /// uncoded, so a typed <c>You hit the rat17 (999-999).</c> arrives with no code and does not count
+    /// as a hit.
     /// </summary>
     private static bool Coded(StyledLine line, C1Code expected) => line.Codes.Contains(expected);
 
@@ -197,35 +179,30 @@ public sealed class CombatTracker
     }
 
     /// <summary>
-    /// The creature as the OBJECT of a sentence ("... the man." / "... someone.") and as its
-    /// SUBJECT ("The man ..." / "Someone ..."). Every combat line that names a creature is built
-    /// from one of these two, so they are written once here rather than eleven times below.
+    /// The creature as the object of a sentence ("... the man." / "... someone.") and as its subject
+    /// ("The man ..." / "Someone ..."). Every combat line that names a creature is built from one of
+    /// these.
     ///
-    /// <para><b>"someone" and "something" are MUD2's names for a Creature the player cannot
-    /// identify</b>, and neither is an occasional curiosity - the word replaces the name in EVERY
-    /// sentence for as long as the condition lasts. Two causes are confirmed, and they are different
-    /// things: the CREATURE turned invisible (C1 04.00.05, "The man fades from view."), in which case
-    /// only that one goes anonymous and anything else in the room is still named; or the PLAYER was
-    /// blinded, in which case everything is. Both are on the wire in the same session.</para>
+    /// <para>"someone" and "something" are MUD2's names for a Creature the player cannot identify; the
+    /// word replaces the name in every sentence while the condition lasts. Two causes are confirmed,
+    /// both on the wire in the same session: the creature turned invisible (C1 04.00.05, "The man
+    /// fades from view."), after which only that one goes anonymous, or the player was blinded, after
+    /// which every one does.</para>
     ///
-    /// <para><b>The word is chosen by the Creature, not by the cause.</b> The man, the thief and an
-    /// invisible player are all "someone"; a water-snake, a fox, an eagle and a rat pack fought blind
-    /// are all "something" - across every coded C08 line in the corpus, with no counter-example. It
-    /// coincides with the pronoun the game already uses for each ("You can fight him no longer." /
-    /// "You can fight it no longer."). Both alternatives are accepted below and the matched word is
-    /// handed to the book with the line, so a blind fight against an animal ("Something hits you
-    /// (116/120).") produces its swing events.</para>
+    /// <para>The word is chosen by the Creature, not the cause. EVIDENCE: the man, the thief and an
+    /// invisible player are "someone"; a water-snake, a fox, an eagle and a rat pack fought blind are
+    /// "something", across every coded C08 line in the corpus with no counter-example. It matches the
+    /// pronoun the game uses ("You can fight him no longer." / "You can fight it no longer."). Both
+    /// alternatives are accepted and the matched word goes to the book with the line, so a blind
+    /// fight against an animal ("Something hits you (116/120).") produces swing events.</para>
     ///
-    /// <para>What is NOT different is the protocol. An anonymous line carries the same C08 sub-code
-    /// as its named counterpart, byte for byte: <c>[A3][9B]</c> "You attack someone.",
-    /// <c>[A3][9C]</c> "You hit someone (5-9).", <c>[A3][9D]</c> "You miss someone.",
-    /// <c>[A3][9E]</c> "Someone hits you (115/120).", <c>[A3][9F]</c> "Someone misses you." So the
-    /// substitution is a naming rule applied to sentences the server was going to send anyway, and
-    /// the whole family is widened as a family rather than one wording at a time - which is the
-    /// failure this file keeps having.</para>
+    /// <para>The protocol does not differ: an anonymous line carries the same C08 sub-code as its
+    /// named counterpart, byte for byte: <c>[A3][9B]</c> "You attack someone.", <c>[A3][9C]</c> "You
+    /// hit someone (5-9).", <c>[A3][9D]</c> "You miss someone.", <c>[A3][9E]</c> "Someone hits you
+    /// (115/120).", <c>[A3][9F]</c> "Someone misses you." The whole family is widened together.</para>
     ///
-    /// <para>The <c>anon</c> group carries the word, which the book uses only to match an ending to a
-    /// slot and to leave a Creature of known class unparked (<see cref="ActorOf"/>).</para>
+    /// <para>The <c>anon</c> group carries the word; the book uses it to match an ending to a slot
+    /// and to leave a Creature of known class unparked (<see cref="ActorOf"/>).</para>
     /// </summary>
     private const string NpcObject  =
         @"(?:the (?<npc>.+?)|(?<anon>" + AnonymousOpponent.Person + "|" + AnonymousOpponent.Thing + ")|" + PlayerOpponent.Persona + ")";
@@ -238,24 +215,23 @@ public sealed class CombatTracker
 
     // NPC-initiated aggro lines never name a weapon and use one of a handful of verb phrases
     // observed in the research capture. Best-effort: MUD2 may use aggro phrasing not yet seen.
-    // Deliberately NOT given an anonymous form: every wording here describes watching a creature
-    // move, and an invisible one has never been seen announcing itself this way.
+    // No anonymous form: every wording here describes watching a creature move, and an invisible
+    // one has not been seen announcing itself this way.
     private static readonly Regex NpcAggroStart = new(
         $@"^{NamedSubject} is (?:looking at|glaring at|snarling at|moving towards|rushing at|advancing towards|approaching|staring at) you \w+\.*$",
         RegexOptions.Compiled);
 
     /// <summary>
     /// "The rat22 is about to attack you." / "Someone is about to attack you." / "Something is about
-    /// to attack you." - all verbatim, 28 occurrences, 26 named and 2 anonymous, none matched by
+    /// to attack you." Verbatim, 28 occurrences (26 named, 2 anonymous), none matched by
     /// <see cref="NpcAggroStart"/> (no adverb, and that pattern has no anonymous subject). Under
-    /// 08.00 like every other start. The anonymous form is the one that matters: it is how an
-    /// opponent the player cannot see announces itself, and it opens a participant of its own -
-    /// never resolved onto a Creature already engaged, because a Creature already engaged does not
-    /// announce that it is about to attack.
+    /// 08.00 like every other start. The anonymous form is how an opponent the player cannot see
+    /// announces itself; it opens a participant of its own and is not resolved onto a Creature
+    /// already engaged.
     ///
-    /// <para>One announcement per Creature, observed: a dark Cellar fight carried two "Something is
+    /// <para>EVIDENCE: a dark Cellar fight carried two "Something is
     /// about to attack you." lines 2 s apart and closed with two named kill lines, "You have killed
-    /// the rat18." and "You have killed the rat19." Two announcements, two Creatures.</para>
+    /// the rat18." and "You have killed the rat19."</para>
     /// </summary>
     private static readonly Regex NpcAboutToAttack = new(
         $@"^{NpcSubject} is about to attack you\.$", RegexOptions.Compiled);
@@ -263,38 +239,35 @@ public sealed class CombatTracker
     /// <summary>The subject of an 08.00 line no wording above recognised - see the
     /// <see cref="LineKind.FightStart"/> branch at the end of the chain. "You attack X" is the
     /// player moving first; any other sentence starting with a Creature is the Creature moving
-    /// first. Loose on purpose: it reads the name out of a sentence nobody has seen yet.</summary>
+    /// first. Loose: it reads the name out of a sentence no wording above recognised.</summary>
     private static readonly Regex CodedStartSubject = new(
         @"^(?:You attack (?<obj>.+?)|(?<subj>The .+?|Someone|Something|" + PlayerOpponent.Persona + @") .*)\.$", RegexOptions.Compiled);
 
-    // Two forms, and the UNARMED one has no weapon clause at all:
+    // Two forms; the unarmed one has no weapon clause:
     //   armed:   "You attack the thief, using the falchion as a weapon."
     //   unarmed: "You attack the thief."
-    // Both forms must open the encounter: a bare-handed attack that is not matched leaves nothing
-    // for a "use <weapon>" issued before the first blow to attach to, and the readout stays "unarmed".
-    // Two patterns rather than one with an optional weapon clause: with a lazy npc group and the
-    // clause optional, the engine prefers skipping the optional group and swallows ", using the X
-    // as a weapon" into the npc name itself. Matched armed-first so the specific form wins.
+    // Both open the encounter: an unmatched bare-handed attack leaves nothing for a "use <weapon>"
+    // issued before the first blow to attach to, and the readout stays "unarmed". Two patterns rather
+    // than one with an optional weapon clause: with a lazy npc group the engine skips the optional
+    // group and swallows ", using the X as a weapon" into the npc name. Armed is matched first.
     private static readonly Regex PlayerAttackStart = new(
         $@"^You attack {NpcObject}, using the (?<weapon>.+?) as a weapon\.$", RegexOptions.Compiled);
     private static readonly Regex PlayerAttackStartUnarmed = new(
         $@"^You attack {NpcObject}\.$", RegexOptions.Compiled);
-    /// <summary>A damage or stamina figure. Bounded so the capture always fits an int: a longer run of
-    /// digits matches no combat pattern instead of overflowing a parse.</summary>
+    /// <summary>A damage or stamina figure, at most six digits so the capture fits an int.</summary>
     private const string Figure = @"\d{1,6}";
 
     private static readonly Regex YouHit = new(
         $@"^You hit {NpcObject} \((?<lo>{Figure})-(?<hi>{Figure})\)\.$", RegexOptions.Compiled);
 
     /// <summary>
-    /// "You hit the banshee (6)." - the EXACT damage of a blow, instead of the bracket
+    /// "You hit the banshee (6)." - the exact damage of a blow, instead of the bracket
     /// <see cref="YouHit"/> matches. Verbatim from session-rec.mud2.co.uk.20260819-001118.
     ///
     /// <para>What makes MUD2 print this instead of a bracket is not known; it is not the `identify`
-    /// setting. The corpus is 6 exact lines against roughly 820 bracketed ones.</para>
+    /// setting. The corpus has 6 exact lines against roughly 820 bracketed ones.</para>
     ///
-    /// <para>Emitted with RangeLow == RangeHigh: an exact reading is a range of width zero, so the
-    /// consumers that average the pair need no special case for it.</para>
+    /// <para>Emitted with RangeLow == RangeHigh (a range of width zero).</para>
     /// </summary>
     private static readonly Regex YouHitExact = new(
         $@"^You hit {NpcObject} \((?<dmg>{Figure})\)\.$", RegexOptions.Compiled);
@@ -302,10 +275,10 @@ public sealed class CombatTracker
     private static readonly Regex NpcHitsYou = new(
         $@"^{NpcSubject} hits you \((?<cur>{Figure})/(?<max>{Figure})\)\.$", RegexOptions.Compiled);
     /// <summary>
-    /// "The rat18 hits you." - a landed blow with NO stamina parenthetical. This is the KILLING blow:
-    /// there is no surviving stamina to report, so MUD2 omits the "(cur/max)" that
-    /// <see cref="NpcHitsYou"/> requires. Verbatim from session-rec.mud2.co.uk.20260819-001608's death
-    /// frame: <c>The rat18 hits you. / You feel your life concluding... / The rat18 has killed you.</c>
+    /// "The rat18 hits you." - a landed blow with no stamina parenthetical: the killing blow. MUD2
+    /// omits the "(cur/max)" that <see cref="NpcHitsYou"/> requires. Verbatim from
+    /// session-rec.mud2.co.uk.20260819-001608's death frame:
+    /// <c>The rat18 hits you. / You feel your life concluding... / The rat18 has killed you.</c>
     /// </summary>
     private static readonly Regex NpcHitsYouBare = new($@"^{NpcSubject} hits you\.$", RegexOptions.Compiled);
     private static readonly Regex NpcMissesYou = new($@"^{NpcSubject} misses you\.$", RegexOptions.Compiled);
@@ -313,30 +286,29 @@ public sealed class CombatTracker
         $@"^You offer to withdraw from your fight with {NpcObject}\.$", RegexOptions.Compiled);
 
     /// <summary>
-    /// "The zombie1 offers to withdraw from your fight if you do likewise." - the creature's own half
-    /// of the handshake, and NOT an end; see <see cref="CombatEventKind.NpcWithdrawOffer"/> for the
-    /// code-level and prose-level evidence, and for all 5 occurrences on disk. One sentence, exactly
-    /// as written here apart from the subject - nothing plural, titled or pronominal has ever been
-    /// observed - plus the anonymous subject, seen verbatim from an invisible opponent: "Someone
-    /// offers to withdraw from your fight if you do likewise."
+    /// "The zombie1 offers to withdraw from your fight if you do likewise." - the creature's half of
+    /// the handshake, not an end; see <see cref="CombatEventKind.NpcWithdrawOffer"/> for the
+    /// code-level and prose-level evidence and the occurrences. One sentence apart from the subject
+    /// (nothing plural, titled or pronominal observed), plus the anonymous subject, seen verbatim from
+    /// an invisible opponent: "Someone offers to withdraw from your fight if you do likewise."
     ///
-    /// <para>Cannot collide with <see cref="MutualWithdraw"/> ("... withdraws from your fight, and so
-    /// do you.") in either direction: the verbs differ and both patterns are anchored at both ends.</para>
+    /// <para>No collision with <see cref="MutualWithdraw"/> ("... withdraws from your fight, and so do
+    /// you."): the verbs differ and both patterns are anchored at both ends.</para>
     ///
-    /// <para>Nor with "The thief takes back his offer to withdraw from your fight." (verbatim, on the
-    /// wire), which is the OPPOSITE of an end and is deliberately matched by nothing: it changes no
-    /// state this class holds, since the offer it retracts was never treated as one either. It is
-    /// named here because it is the line a careless widening of this family would swallow.</para>
+    /// <para>"The thief takes back his offer to withdraw from your fight." (verbatim, on the wire) is
+    /// the opposite of an end and is matched by nothing: it changes no state this class holds, since
+    /// the offer it retracts was never treated as one. A widening of this family would swallow
+    /// it.</para>
     /// </summary>
     private static readonly Regex NpcWithdrawOffer = new(
         $@"^{NpcSubject} offers to withdraw from your fight if you do likewise\.$", RegexOptions.Compiled);
     private static readonly Regex YouKilled = new($@"^You have killed {NpcObject}\.$", RegexOptions.Compiled);
     private static readonly Regex NpcKilledYou = new($@"^{NpcSubject} has killed you\.$", RegexOptions.Compiled);
 
-    // Non-fightbrief ("narrative") death line - confirmed live against a real capture where the
-    // player never enabled fightbrief for that character. "someone" replaces the NPC's name
-    // whenever the player is blind at the moment of death (also confirmed live: a vampire that
-    // cast a blindness spell mid-fight).
+    // Non-fightbrief ("narrative") death line, confirmed live against a capture where the player
+    // never enabled fightbrief for that character. "someone" replaces the NPC's name when the player
+    // is blind at the moment of death (confirmed live: a vampire that cast a blindness spell
+    // mid-fight).
     private static readonly Regex NpcKilledYouNarrative = new(
         $@"^You have been killed by {NpcObject}\.$", RegexOptions.Compiled);
     private static readonly Regex MutualWithdraw = new(
@@ -345,16 +317,13 @@ public sealed class CombatTracker
     /// <summary>
     /// The same mutual withdraw written from the other side: "You withdraw from your fight with
     /// someone, and that person does too." Verbatim from the scrollback of the fight that produced
-    /// this whole anonymous family - the player typed `withdraw` to accept the creature's standing
-    /// offer, and MUD2 answered with the player as the subject rather than the creature.
+    /// the anonymous family: the player typed `withdraw` to accept the creature's standing offer, and
+    /// MUD2 answered with the player as the subject. It ends the fight as <see cref="MutualWithdraw"/>
+    /// does.
     ///
-    /// <para>It ends the fight exactly as <see cref="MutualWithdraw"/> does, and it is the line that
-    /// went unmatched while the client sat in combat with an opponent it could not see leave.</para>
-    ///
-    /// <para>The trailing clause is left loose. "that person" is what MUD2 says about someone the
-    /// player cannot identify; what it says about a creature it CAN name has never been captured,
-    /// and it plainly varies with the target, so pinning a pronoun here would lose the named form
-    /// the same way the named form of this sentence was lost in the first place.</para>
+    /// <para>The trailing clause is loose. "that person" is what MUD2 says about someone the player
+    /// cannot identify; its wording for a creature it can name has not been captured, so no pronoun
+    /// is pinned.</para>
     /// </summary>
     private static readonly Regex PlayerMutualWithdraw = new(
         $@"^You withdraw from your fight with {NpcObject}, and .+? does too\.$", RegexOptions.Compiled);
@@ -363,82 +332,75 @@ public sealed class CombatTracker
         $@"^{NpcSubject} has fled by going \w+\.$", RegexOptions.Compiled);
 
     /// <summary>
-    /// "The water-snake5 has fled by trying to go over." - a flee ATTEMPT that failed. One word of
-    /// difference from <see cref="NpcFled"/> ("trying to") and the opposite meaning: the creature is
-    /// still in the room and still has to be killed. It is NOT still fighting, though - a flee attempt
-    /// ends combat whether or not it succeeds - so killing it means attacking it again first.
+    /// "The water-snake5 has fled by trying to go over." - a flee attempt that failed. One word differs
+    /// from <see cref="NpcFled"/> ("trying to") and the meaning is opposite: the creature is still in
+    /// the room. A flee attempt ends combat whether or not it succeeds, so killing it means attacking
+    /// it again first.
     ///
-    /// <para>Observed 7 times in 13 seconds against a single water-snake, each in a different and
-    /// apparently random direction: it often tries to flee but almost never succeeds, and the attempt
-    /// breaks the fight sequence regardless.</para>
+    /// <para>EVIDENCE: observed 7 times in 13 seconds against a single water-snake, each in a different
+    /// direction.</para>
     ///
-    /// <para>Getting this wrong in either direction is expensive. Matched as <see cref="NpcFled"/>, it
-    /// would send the chase assist after a creature standing in front of the player, and would poison
-    /// the per-class flee statistics with escapes that never happened (the corpus records water snakes
-    /// at 0 flees from 6 fights precisely BECAUSE this line matched nothing). Left unmatched, the panel
-    /// sees an unexplained fight end instead.</para>
+    /// <para>Matched as <see cref="NpcFled"/>, it would send the chase assist after a creature standing
+    /// in front of the player and count escapes that never happened (the corpus records water snakes at
+    /// 0 flees from 6 fights because this line matched nothing). Left unmatched, the panel sees an
+    /// unexplained fight end.</para>
     /// </summary>
     private static readonly Regex NpcFleeFailed = new(
         $@"^{NpcSubject} has fled by trying to go \w+\.$", RegexOptions.Compiled);
     private static readonly Regex YouFled = new(@"^You have fled by going \w+\.$", RegexOptions.Compiled);
 
     /// <summary>
-    /// "You have fled by trying to go north." - the PLAYER's flee FAILED. Same "trying to" infix that
-    /// separates <see cref="NpcFleeFailed"/> from <see cref="NpcFled"/>, and the same inversion of
-    /// meaning: the player never left the room.
+    /// "You have fled by trying to go north." - the player's flee failed. The same "trying to" infix
+    /// separates <see cref="NpcFleeFailed"/> from <see cref="NpcFled"/>, with the same inversion of
+    /// meaning: the player did not leave the room.
     ///
-    /// <para>It ends every fight regardless, because MUD2 returns the fight count to 0 either way.
-    /// Verbatim, one frame, from session-rec.mud2.co.uk.20260819-000137:
+    /// <para>It ends every fight: MUD2 returns the fight count to 0 either way. Verbatim, one frame,
+    /// from session-rec.mud2.co.uk.20260819-000137:
     /// <c>flee n / You cannot go north from here. / You have changed experience level from protector
     /// to novice. / (Persona saved on -102 = 98). / You have fled by trying to go north.</c></para>
     ///
-    /// <para>That frame is also the evidence that a failed flee is charged for: 102 points and a whole
-    /// experience level, for no escape.</para>
+    /// <para>EVIDENCE: that frame shows a failed flee is charged, 102 points and a whole experience
+    /// level, for no escape.</para>
     /// </summary>
     private static readonly Regex YouFleeFailed = new(
         @"^You have fled by trying to go \w+\.$", RegexOptions.Compiled);
     /// <summary>
-    /// "You can fight it no longer." and its object variants - "him", "her", and the form that names
-    /// the creature outright: "You can fight the wyvern no longer."
+    /// "You can fight it no longer." and its object variants: "him", "her", and the form that names
+    /// the creature: "You can fight the wyvern no longer."
     ///
-    /// <para>The pronoun forms are all over the captures (it 14, him 4, her 1). They trail every
-    /// kind of end indifferently - 11 a real flee, 8 a FAILED one, 1 a death - which is the point: the sentence is a generic
-    /// acknowledgment and its object slot tells us nothing about what happened. The named form is the
-    /// one that matters: it carries a creature name, so unlike the pronouns it CAN close a fight on
-    /// its own - see the handler.</para>
+    /// <para>EVIDENCE: the object slot in the captures is it 14, him 4, her 1, the wyvern 1; the
+    /// sentence trails 11 real flees, 8 failed ones and 1 death (docs/MUD2-fight-ends.md), so it is
+    /// a generic acknowledgment and its object slot says nothing about what happened. The named form
+    /// carries a creature name and can close a fight on its own; see the handler.</para>
     /// </summary>
     private static readonly Regex FightEndOther = new(
         @"^You can fight (?:it|him|her|them|the (?<npc>.+?)) no longer\.$", RegexOptions.Compiled);
 
     /// <summary>
-    /// "The wyvern drops dead, poisoned..." - the creature died, and NOT from the player's blow
-    /// landing last, so no "You have killed the X." is printed anywhere in the frame. Verbatim;
-    /// the full frame is in <see cref="CombatEventKind.NpcDied"/>.
+    /// "The wyvern drops dead, poisoned..." - the creature died and the player's blow did not land
+    /// last, so no "You have killed the X." is printed in the frame. Verbatim; the full frame is in
+    /// <see cref="CombatEventKind.NpcDied"/>.
     ///
-    /// <para>Matched on the cause-bearing shape rather than on the word "poisoned": the sentence
-    /// template is "The X drops dead, &lt;cause&gt;...", and poison is the only cause observed so
-    /// far. A cause we have never seen still closes the fight, and the cause itself travels in
-    /// <see cref="CombatEvent.RawText"/> for whoever comes to catalogue them. What is NOT inferred
-    /// is who did it: the line does not say, so this is not reported as a kill.</para>
+    /// <para>Matched on the shape "The X drops dead, &lt;cause&gt;...", not on the word "poisoned";
+    /// poison is the only cause observed. The cause travels in <see cref="CombatEvent.RawText"/>. Who
+    /// did it is not inferred (the line does not say), so it is not reported as a kill.</para>
     ///
-    /// <para>Reported only for a creature already engaged, exactly as <see cref="NpcHealthRungs"/>
-    /// lines are: something else in the room dying of poison is not this fight's business, and
-    /// letting it through would open a fight bucket against a creature the player never touched.</para>
+    /// <para>Reported only for a creature already engaged, as <see cref="NpcHealthRungs"/> lines are:
+    /// another creature in the room dying of poison would otherwise open a fight bucket against a
+    /// creature the player never touched.</para>
     /// </summary>
     private static readonly Regex NpcDroppedDead = new(
         @"^The (?<npc>.+?) drops dead, (?:.+?)\.\.\.$", RegexOptions.Compiled);
 
     /// <summary>
-    /// "The wyvern has just passed on." - the corpse line, printed for every death however caused
-    /// (it trails an ordinary kill too: <c>You have killed the banshee. / (Persona saved on +143 =
-    /// 343). / The banshee has just passed on.</c>).
+    /// "The wyvern has just passed on." - the corpse line, printed for every death however caused (it
+    /// trails an ordinary kill too: <c>You have killed the banshee. / (Persona saved on +143 = 343). /
+    /// The banshee has just passed on.</c>).
     ///
-    /// <para>Acted on ONLY for a creature this class still believes is engaged, which after a kill or
-    /// any other matched terminator it is not - so in the ordinary case this stays the trailing prose
-    /// it has always been. Reaching it with the fight still open means the real terminator was missed,
-    /// and then this is the last thing MUD2 will ever say about that creature, so it is the backstop:
-    /// dead is dead, close the fight. Requiring the leading "The " keeps players out of it - a player
-    /// death is not "The Fred ...".</para>
+    /// <para>Acted on for a creature this class still believes is engaged. After a kill or any other
+    /// matched terminator it is not, so normally this is trailing prose. Reaching it with the fight
+    /// still open means the real terminator was missed, and it closes the fight as a backstop. The
+    /// leading "The " keeps players out: a player death is not "The Fred ...".</para>
     /// </summary>
     private static readonly Regex NpcPassedOn = new(
         @"^The (?<npc>.+?) has just passed on\.$", RegexOptions.Compiled);
@@ -448,18 +410,16 @@ public sealed class CombatTracker
     /// <summary>
     /// "You're using the unlit brand anyway..." - MUD2's answer to a redundant weapon selection
     /// (`k X with Y`, `use Y`, `wield Y`) naming a weapon already in hand. Reported as
-    /// <see cref="CombatEventKind.WeaponEquip"/>, because that is exactly what it states.
+    /// <see cref="CombatEventKind.WeaponEquip"/>.
     ///
-    /// <para>Worth parsing for a reason the wording hides: it names the weapon ACTUALLY in use, which
-    /// need not be the one asked for. In session-rec.mud2.co.uk.20260819-001608 the player sent
-    /// <c>k rat with stick</c> and MUD2 answered "You're using the unlit brand anyway..." - so the
-    /// only truthful statement about the weapon in that whole frame was this line, and taking the
-    /// command at its word would have recorded the fight under the wrong weapon.</para>
+    /// <para>It names the weapon in use, which need not be the one asked for. EVIDENCE: in
+    /// session-rec.mud2.co.uk.20260819-001608 the player sent <c>k rat with stick</c> and MUD2 answered
+    /// "You're using the unlit brand anyway...", so this line is the only statement about the weapon
+    /// in that frame.</para>
     ///
-    /// <para>A redundant re-issue is also charged as a weapon CHANGE and can therefore drop the
-    /// player's guard - the same capture pairs four of these with two "Your guard drops momentarily in
-    /// your confusion." lines. No inference is done here: that drop arrives as its own line and is
-    /// already matched by <see cref="GuardConfusion"/>.</para>
+    /// <para>A redundant re-issue is also charged as a weapon change and can drop the player's guard:
+    /// the same capture pairs four of these with two "Your guard drops momentarily in your confusion."
+    /// lines. That drop arrives as its own line, matched by <see cref="GuardConfusion"/>.</para>
     /// </summary>
     private static readonly Regex WeaponAlreadyInUse = new(
         @"^You're using the (?<weapon>.+?) anyway\.\.\.$", RegexOptions.Compiled);
@@ -467,44 +427,38 @@ public sealed class CombatTracker
     /// "The zombie has started to use the fork to fight!", and from an opponent the player cannot
     /// see, "Someone has started to use something to fight!" (verbatim).
     ///
-    /// <para>The anonymous form loses the weapon as well as the creature, and unlike the creature
-    /// the weapon cannot be recovered - nothing else in the frame names it. So it is reported with a
-    /// null weapon rather than with the word "something", which would file a real NPC weapon
-    /// statistic under an object that does not exist.</para>
+    /// <para>The anonymous form loses the weapon as well as the creature, and nothing else in the
+    /// frame names the weapon. It is reported with a null weapon, not the word "something", which
+    /// would file an NPC weapon statistic under an object that does not exist.</para>
     /// </summary>
     private static readonly Regex NpcWeaponEquip = new(
         $@"^{NpcSubject} has started to use (?:the (?<weapon>.+?)|something) to fight!$", RegexOptions.Compiled);
 
     /// <summary>
-    /// The Creature turned invisible, in either of the two wordings on the wire - and they arrive
-    /// under DIFFERENT codes, which is why this pattern is load-bearing for one of them.
+    /// The Creature turned invisible, in either of the two wordings on the wire; they arrive under
+    /// different codes.
     ///
     /// <para>"The man fades from view." - the Creature went invisible by itself. Under C1 04.00.05,
-    /// which is what detects it (<see cref="LineKind.CreatureInvisible"/>); the pattern only reads the
-    /// name out, and the code carries the line when the wording is one we do not know.</para>
+    /// which detects it (<see cref="LineKind.CreatureInvisible"/>); the pattern reads the name out.</para>
     ///
-    /// <para>"The zombie9 has become invisible!" - the PLAYER made it invisible (`invis z9` ->
-    /// "Your spell worked!" -> this line). Under C1 11.00, the caster's spell-result code, NOT
-    /// 04.00.05: two occurrences in the corpus, both the player's casts, neither carrying the
-    /// Creature code. The wording is what detects it here, read under the codes in
-    /// <see cref="FadeCoded"/>. Before it was accepted, the Creature simply became "someone" on the
-    /// next line with nothing faded, and its kill ("You have killed someone.") could only be
-    /// attributed by luck.</para>
+    /// <para>"The zombie9 has become invisible!" - the player made it invisible (`invis z9` ->
+    /// "Your spell worked!" -> this line). Under C1 11.00, the caster's spell-result code, not
+    /// 04.00.05: two occurrences in the corpus, both the player's casts, neither carrying the Creature
+    /// code. The wording detects it here, read under the codes in <see cref="FadeCoded"/>.</para>
     /// </summary>
     private static readonly Regex NpcFadedFromView = new(
         $@"^{NamedSubject} (?:fades from view\.|has become invisible!)$", RegexOptions.Compiled);
 
     /// <summary>
-    /// "The man has regained his visibleness!" - verbatim, and the end of the anonymity. Observed
-    /// under C1 11.01 ("disabling spell ends"), which is shared with blind/deaf/dumb/cripple/glow
-    /// and so cannot identify this on its own: here the prose is the discriminator and the code is
-    /// not read. It is also carried under 04 00 and 05 (a creature or mortal becoming visible).
+    /// "The man has regained his visibleness!" - verbatim, the end of the anonymity. Observed under C1
+    /// 11.01 ("disabling spell ends"), which is shared with blind/deaf/dumb/cripple/glow, so the prose
+    /// is the discriminator and the code is not read. It is also carried under 04 00 and 05 (a
+    /// creature or mortal becoming visible).
     ///
-    /// <para>Matched so that it reaches no later pattern, and acted on by nothing: a visibility line
+    /// <para>Matched so that it reaches no later pattern; acted on by nothing: a visibility line
     /// promotes no parked row, only a swing carrying the name does (docs/unseen-presentation.md).</para>
     ///
-    /// <para>The possessive varies with the creature, so it is left loose. Nothing else in the
-    /// sentence is.</para>
+    /// <para>The possessive varies with the creature, so it is loose.</para>
     /// </summary>
     private static readonly Regex NpcRegainedVisibility = new(
         $@"^{NamedSubject} (?:has regained \w+ visibleness|has suddenly become visible)!$", RegexOptions.Compiled);
@@ -518,31 +472,24 @@ public sealed class CombatTracker
         @"^You drop your guard as you switch from using the (?<from>.+?) to the (?<to>.+?)\.$", RegexOptions.Compiled);
     private static readonly Regex WeaponBroke = new(@"^The (?<weapon>.+?) breaks to bits\.$", RegexOptions.Compiled);
 
-    /// <summary>The wield-refusal line. Two very different causes share it:
-    ///   1. the weapon just broke, so it no longer exists to fight with (observed live: "The dagger0
-    ///      breaks to bits." immediately followed by this), and
-    ///   2. MUD2 REFUSING a wield because the player cannot handle that weapon right now - the
-    ///      hidden gate on effective strength, which is itself depressed by carried weight and by
-    ///      low stamina.
-    /// Cause 2 is the only direct evidence of that gate MUD2 ever emits. Recording the refusal
-    /// together with the stats at that instant is what would let the threshold be bracketed.
-    /// The two causes are not distinguishable from this line alone; a break arriving immediately
-    /// before it is the only signal, and the consumer decides what to make of that.</summary>
+    /// <summary>The wield-refusal line, with two possible causes:
+    ///   1. the weapon just broke (observed live: "The dagger0 breaks to bits." immediately followed
+    ///      by this), or
+    ///   2. MUD2 refused the wield; that cause is unverified.
+    /// The line alone does not distinguish them; a break arriving immediately before it is the only
+    /// signal, and the consumer decides what to make of it.</summary>
     private static readonly Regex WeaponUnusable = new(
         @"^You cannot use the (?<weapon>.+?) to fight now!$", RegexOptions.Compiled);
     /// <summary>
     /// "The water-snake5 has a stamina lying between 90 and 99." - the stethoscope's `diagnose` read.
     ///
-    /// <para><b>MUD2 does report NPC stamina after all.</b> It is a probe rather than free
-    /// telemetry - it needs a stethoscope and a typed command - but it is a direct, bracketed
-    /// reading of the number everything else was approximating, and it is now recorded
-    /// (the store's <c>npc_stamina_reads</c> table) and consumed as the strongest constraint the
-    /// remaining-stamina model has (see MudSharp.Combat.NpcRemainingStamina).</para>
+    /// <para>A probe (it needs a stethoscope and a typed command) giving a bracketed reading of NPC
+    /// stamina. Recorded in the store's <c>npc_stamina_reads</c> table and consumed as the strongest
+    /// constraint of the remaining-stamina model (see MudSharp.Combat.NpcRemainingStamina).</para>
     ///
-    /// <para>Worth parsing chiefly as an instrument: it is the only way to CHECK a published creature
-    /// stamina against the live game, and published figures are hypotheses until our own data
-    /// settles them. Observed live: giant snake 117-126, water-snake5
-    /// 90-99 (published 90), viper 18-27 (published 20).</para>
+    /// <para>It is the only way to check a published creature stamina against the live game; published
+    /// figures are hypotheses. EVIDENCE, observed live: giant snake 117-126, water-snake5 90-99
+    /// (published 90), viper 18-27 (published 20).</para>
     /// </summary>
     private static readonly Regex NpcStaminaRead = new(
         $@"^The (?<npc>.+?) has a stamina lying between (?<lo>{Figure}) and (?<hi>{Figure})\.$", RegexOptions.Compiled);
@@ -551,26 +498,18 @@ public sealed class CombatTracker
     private static readonly Regex GuardConfusion = new(
         @"^Your guard drops momentarily in your confusion\.$", RegexOptions.Compiled);
 
-    /// <summary>The narrative precursor to the player's death. Informational only; it shares its
-    /// frame with the "has killed you" line that follows, so it is no earlier a warning than the
-    /// death itself. Matched purely so it stops being an unexplained line in the one frame nobody
-    /// wants to be guessing about.
+    /// <summary>The narrative precursor to the player's death. Informational; it shares its frame with
+    /// the "has killed you" line that follows.
     ///
-    /// <para><b>It is a GENERATED PAIRING, not a fixed string.</b> The shape is
-    /// <c>You feel your {life|vitality|very soul} {concluding|stopping|terminating}...</c>: three
-    /// observed subjects (life, vitality, very soul) across six distinct verb phrases, including
-    /// two-word ones - "snatched away", "seizing up" - out of at least nine possible combinations.
-    /// Enumerating full strings would keep losing one death at a time.</para>
+    /// <para>A generated pairing, not a fixed string:
+    /// <c>You feel your {life|vitality|very soul} {concluding|stopping|terminating}...</c>. EVIDENCE:
+    /// three observed subjects (life, vitality, very soul) across six distinct verb phrases, including
+    /// two-word ones ("snatched away", "seizing up").</para>
     ///
-    /// <para>The SUBJECT is pinned to the three observed values and the verb phrase left loose,
-    /// rather than the other way round: that is where the evidence is. A loose subject would also
-    /// start swallowing ordinary prose, since "You feel your ..." opens plenty of lines that are not
-    /// deaths.</para>
-    ///
-    /// <para>Residual risk, stated because it is real: a NEW subject is still missed. The actual fix
-    /// is the C1 code - every observed member carries <c>08.09</c>, with the container left UNCLOSED
-    /// at end of line - and a matcher keying on that would not care about the prose at all. This
-    /// pattern is the belt to those braces.</para></summary>
+    /// <para>The subject is pinned to the three observed values and the verb phrase is loose; a loose
+    /// subject would swallow ordinary "You feel your ..." lines. A new subject is missed. Every
+    /// observed member carries <c>08.09</c> with the container left unclosed at end of line; a matcher
+    /// keyed on that would not depend on the prose.</para></summary>
     private static readonly Regex LifeConcluding = new(
         @"^You feel your (?:life|vitality|very soul) [a-z][a-z ]{2,18}\.\.\.$",
         RegexOptions.Compiled);
@@ -615,10 +554,10 @@ public sealed class CombatTracker
     /// hand it to.</summary>
     private bool _wokenThisFrame;
 
-    /// <summary>Whether the PLAYER cannot see - blind, or in a dark room - as last reported by
-    /// <see cref="NoteCannotSee"/>. Player state, not encounter state: it is deliberately NOT cleared
-    /// when an encounter closes, because the condition outlives the fight, and an encounter that
-    /// opens while it holds starts with every row parked.</summary>
+    /// <summary>Whether the player cannot see - blind, or in a dark room - as last reported by
+    /// <see cref="NoteCannotSee"/>. Player state, not encounter state: it is not cleared when an
+    /// encounter closes, and an encounter that opens while it holds starts with every row
+    /// parked.</summary>
     private bool _cannotSee;
 
     /// <summary>Exposed for the wiring tests only: the flag as the two sources last left it.</summary>
@@ -629,38 +568,31 @@ public sealed class CombatTracker
     /// this reaches zero.</summary>
     private int OpenParticipants => _book is { Closed: false } book ? book.OpenParticipants : 0;
 
-    // The encounter closes the instant OpenParticipants reaches zero, whether that was a kill, a
-    // flee, or a withdrawal - see Ending(). Begin() keeps the SAME encounter open for as long as any
-    // participant is open, so a genuine pack fight (new participants joining while others are still engaged)
-    // stays one encounter; a NEW mob attacking after the encounter had already fully ended is a new
-    // encounter. Any residual need to keep capturing trailing prose (score, "has just passed on",
-    // dropped items) after the close is a LOGGING concern, not a combat-state one - see
-    // ClogWriter's own tail-capture, which runs until the next prompt regardless of whether a new
-    // encounter starts in the meantime.
+    // The encounter closes when OpenParticipants reaches zero, by a kill, a flee or a withdrawal (see
+    // Ending()). Begin() keeps the same encounter open while any participant is open, so a pack
+    // fight stays one encounter; a new mob attacking after the encounter fully ended opens a new
+    // one. Trailing prose after the close (score, "has just passed on", dropped items) is
+    // ClogWriter's tail capture, which runs until the next prompt.
     private bool _encounterOpen;
 
     /// <summary>
-    /// Has a fight already ended in the frame currently arriving? Set by every ending and EndAll, cleared at
-    /// the frame boundary and when an encounter opens. Read only by
-    /// <see cref="SoleOnFightEnd"/> - see there for the pack fight it exists to stop wrecking.
+    /// Whether a fight has ended in the frame currently arriving. Set by every ending and EndAll;
+    /// cleared at the frame boundary and when an encounter opens. Read by
+    /// <see cref="SoleOnFightEnd"/>.
     ///
-    /// <para><b>The frame boundary is the prompt</b>, which reaches this class as a partial line.
-    /// Three things produce one: ClosePromptContext (the prompt itself, gated on PromptAllowed),
-    /// MuckaConnection's EmitPartial (gated on <c>!InGameMode</c> - pre-game text like "Account ID:"
-    /// with no newline, so never during a fight), and ShowPrompt, called unconditionally on every C98.
-    /// That third one is the reason to check this rather than assume it.</para>
+    /// <para>The frame boundary is the prompt, which reaches this class as a partial line. Three
+    /// things produce one: ClosePromptContext (the prompt, gated on PromptAllowed), MuckaConnection's
+    /// EmitPartial (gated on <c>!InGameMode</c>: pre-game text like "Account ID:" with no newline),
+    /// and ShowPrompt, called on every C98.</para>
     ///
-    /// <para>Checked, over 33 captures: of the 20 frames where a fight end is followed by its trailing
-    /// 08.12 echo, NONE has a C98 between the two - so nothing lapses the suppression in the gap it
-    /// has to cover. C98 itself lands either at a line start (50 of 70) or after nothing but a
-    /// sentence's closing "." (20 of 70), which is the line tail being flushed immediately ahead of
-    /// that frame's prompt. Both are frame boundaries, which is what the code assumes and what the
-    /// project's own C98 note ("always precedes the C01 prompt preamble") already said.</para>
+    /// <para>EVIDENCE over 33 captures: of the 20 frames where a fight end is followed by its trailing
+    /// 08.12 echo, none has a C98 between the two. C98 lands either at a line start (50 of 70) or after
+    /// a sentence's closing "." (20 of 70), the line tail flushed ahead of that frame's prompt; both
+    /// are frame boundaries.</para>
     ///
-    /// <para>A frame whose prompt is DISCARDED - the FES heartbeat's, which produces no visible output
-    /// - leaves the flag set for longer than one frame. That errs toward not rescuing, which is the
-    /// safe direction: the cost is a fight left open for the room-change backstop to close, against
-    /// the alternative of closing a creature that is still swinging.</para>
+    /// <para>A frame whose prompt is discarded (the FES heartbeat's) leaves the flag set longer than
+    /// one frame. That errs toward not rescuing: a fight stays open for the room-change backstop to
+    /// close.</para>
     /// </summary>
     private bool _endedThisFrame;
 
@@ -673,23 +605,18 @@ public sealed class CombatTracker
     public event Action<CombatEvent>? EventOccurred;
 
     /// <summary>
-    /// Fires exactly when a name becomes newly active - i.e. <see cref="Begin"/> adds it to a
-    /// roster it was not already part of. NOT the same as an explicit fight-start line: several
-    /// kinds call <see cref="Begin"/> defensively for a participant that spoke no aggro line of its
-    /// own (a pack member first seen only via a landed blow, or an NPC's own weapon-equip line -
-    /// see YouHit/NpcHitsYou/NpcWeaponEquip's own remarks), and this is what catches those too. A
-    /// re-engagement after a genuine drop from the roster (e.g. a failed flee that later resumes as
-    /// a fresh <see cref="CombatEventKind.FightStart"/>) also fires again, because the name really
-    /// did leave and come back. Exists so a consumer that has to learn something about "every
-    /// creature that has ever actually fought" (e.g. the value probe) does not have to duplicate
-    /// this class's own idea of what counts as new.
+    /// Fires when a name becomes newly active: <see cref="Begin"/> adds it to a roster it was not part
+    /// of. Not the same as an explicit fight-start line: several kinds call <see cref="Begin"/> for a
+    /// participant that spoke no aggro line (a pack member first seen via a landed blow, an NPC's
+    /// weapon-equip line; see YouHit/NpcHitsYou/NpcWeaponEquip). A re-engagement after a drop from the
+    /// roster (a failed flee that later resumes as a fresh <see cref="CombatEventKind.FightStart"/>)
+    /// fires again. A consumer that learns about every creature that has fought (the value probe)
+    /// shares this class's idea of what is new.
     /// </summary>
     public event Action<string>? ParticipantJoined;
 
     /// <summary>
-    /// Classify one completed line. Cheap no-op for the overwhelming majority of lines
-    /// (a plain-text prefix check would help further, but regex-per-candidate is already
-    /// negligible next to network I/O - see EffectTracker for the equivalent trade-off).
+    /// Classifies one completed line; most lines match no pattern.
     /// </summary>
     public void Observe(StyledLine line, DateTime timestampUtc)
     {
@@ -699,9 +626,9 @@ public sealed class CombatTracker
 
     private void ObserveLocked(StyledLine line, DateTime timestampUtc)
     {
-        // The prompt closes a frame, and in game mode it is the only partial line there is (see
-        // _endedThisFrame). Whatever ended in the frame just gone cannot be echoed by a line in the
-        // next one, so the suppression lapses here rather than lasting the whole encounter.
+        // The prompt closes a frame and is the only partial line in game mode (see _endedThisFrame).
+        // What ended in the frame just gone cannot be echoed by a line in the next one, so the
+        // suppression lapses here.
         if (line.IsPartial)
         {
             _endedThisFrame = false;
@@ -722,13 +649,11 @@ public sealed class CombatTracker
         }
         else if ((m = PlayerAttackStartUnarmed.Match(text)).Success && Coded(line, Code.FightStarts))
         {
-            // Bare-handed opening. Weapon is deliberately null: the fight really did start unarmed,
-            // and a "use <weapon>" issued a moment later arrives as its own WeaponEquip event.
+            // Bare-handed opening. The weapon is null: the fight started unarmed, and a "use
+            // <weapon>" issued a moment later arrives as its own WeaponEquip event.
             //
-            // The anonymous form is the one that hurts if it is missed: "You attack someone." is
-            // verbatim from the wire, answering `k man` against a man who had turned invisible, and
-            // it is the ONLY line opening that encounter. Unmatched, the whole fight happens with
-            // the client believing there is no fight.
+            // EVIDENCE: "You attack someone." is verbatim from the wire, answering `k man` against a
+            // man who had turned invisible, and is the only line opening that encounter.
             var who = ActorOf(m);
             StartFight(who, timestampUtc);
             Emit(timestampUtc, CombatEventKind.FightStart, CombatActor.Player, NameOf(who), null, null, null, text);
@@ -742,10 +667,9 @@ public sealed class CombatTracker
         }
         else if ((m = NpcAboutToAttack.Match(text)).Success && Coded(line, Code.FightStarts))
         {
-            // Named: the Creature it names. Anonymous: a NEW participant carrying the word. An
-            // engaged Creature does not announce that it is about to attack; this line is how an
-            // opponent the player cannot see joins, and it is the count of such opponents (see
-            // LineKind.FightStart).
+            // Named: the Creature it names. Anonymous: a new participant carrying the word. An engaged
+            // Creature does not announce that it is about to attack; this line is how an opponent the
+            // player cannot see joins, and each one adds a slot (see LineKind.FightStart).
             var who = ActorOf(m);
             StartFight(who, timestampUtc);
             Emit(timestampUtc, CombatEventKind.FightStart, CombatActor.Npc, NameOf(who), null, null, null, text);
@@ -754,15 +678,13 @@ public sealed class CombatTracker
         else if ((m = YouHit.Match(text)).Success && Coded(line, Code.YouHit))
         {
             // A pack fight can have NPCs that never spoke an explicit aggro line (e.g. only a
-            // "bares its razor-sharp incisors at you" join message we don't classify as a start)
-            // yet still trade blows with the player once another named participant is killed.
-            // Any hit/miss line is itself proof that NPC is an active combat participant, so it
-            // must (re)join _active here - otherwise killing the one NPC that DID get an explicit
-            // Begin() empties _active and spuriously closes/reopens the encounter mid-pack-fight.
+            // "bares its razor-sharp incisors at you" join message that is not classified as a start)
+            // yet trade blows once another named participant is killed. A hit/miss line is proof that
+            // NPC is a participant, so it (re)joins _active here; otherwise killing the one NPC that
+            // got an explicit Begin() empties _active and closes/reopens the encounter mid-pack-fight.
             //
             // Every number parsed here is at most six ASCII digits (Figure), so the parse cannot
-            // overflow. MUD2 has no notion of a locale, so the reader's culture must never reach
-            // these - invariant throughout.
+            // overflow. Parsing is culture-invariant.
             var lo = int.Parse(m.Groups["lo"].Value, CultureInfo.InvariantCulture);
             var hi = int.Parse(m.Groups["hi"].Value, CultureInfo.InvariantCulture);
             var who = ActorOf(m);
@@ -772,11 +694,10 @@ public sealed class CombatTracker
         }
         else if ((m = YouHitExact.Match(text)).Success && Coded(line, Code.YouHit))
         {
-            // One exact figure instead of a bracket - cause unknown, see YouHitExact. Reported as a
-            // zero-width range so
-            // that every consumer averaging RangeLow/RangeHigh lands on the exact value unchanged -
-            // see YouHitExact. Matched AFTER YouHit only for readability; the two cannot collide,
-            // since "(5-9)" cannot satisfy a pattern demanding digits-then-close-paren.
+            // One exact figure instead of a bracket (cause unknown, see YouHitExact), reported as a
+            // zero-width range so consumers averaging RangeLow/RangeHigh get the exact value. Matched
+            // after YouHit; the patterns cannot collide, since "(5-9)" cannot satisfy
+            // digits-then-close-paren.
             var exact = int.Parse(m.Groups["dmg"].Value, CultureInfo.InvariantCulture);
             var who = ActorOf(m);
             Swing(who, timestampUtc);
@@ -802,10 +723,9 @@ public sealed class CombatTracker
         }
         else if ((m = NpcHitsYouBare.Match(text)).Success && Coded(line, Code.TheyHit))
         {
-            // The fatal blow, which carries no "(cur/max)" because no stamina survives it. Null
-            // ranges: the consumers treat a missing stamina reading as "no reading", which is the
-            // truth here - inventing 0 would look like a measurement and would poison the running
-            // stamina baseline the damage-taken deltas are derived from.
+            // The fatal blow carries no "(cur/max)" because no stamina survives it. Null ranges:
+            // consumers treat a missing stamina reading as no reading; 0 would look like a
+            // measurement and poison the stamina baseline the damage-taken deltas derive from.
             var who = ActorOf(m);
             Swing(who, timestampUtc);
             Emit(timestampUtc, CombatEventKind.HitByNpc, CombatActor.Npc, NameOf(who), null,
@@ -821,36 +741,33 @@ public sealed class CombatTracker
         }
         else if ((m = WithdrawOffer.Match(text)).Success && Coded(line, Code.OfferToWithdraw))
         {
-            // An offer only - does not end the fight until the NPC's own line accepts it.
+            // An offer; the fight ends when the NPC's own line accepts it.
             Emit(timestampUtc, CombatEventKind.WithdrawOffer, CombatActor.Player, NameOf(ActorOf(m)), null, null, null, text);
         }
         else if ((m = NpcWithdrawOffer.Match(text)).Success && Coded(line, Code.OfferToWithdraw))
         {
-            // The mirror image, and equally not an end: the creature is asking, and the fight runs on
-            // until the player answers (3 of the 5 captured offers are followed by the player killing
-            // that same creature in the next frame). So no ending, and deliberately no Begin() either -
-            // exactly as the player's own offer above does neither. Begin() would let a line that is
-            // not a swing open an encounter, and every creature that has ever printed this was already
-            // trading blows on the lines immediately above it, so there is nothing for it to rescue.
-            // Actor is the NPC: it is the creature making the offer.
+            // The mirror image, also not an end: the creature is asking and the fight runs on until the
+            // player answers (3 of the 5 captured offers are followed by the player killing that
+            // creature in the next frame). No ending and no Begin(), as the player's own offer above:
+            // every creature that has printed this was already trading blows on the lines above it.
+            // Actor is the NPC making the offer.
             Emit(timestampUtc, CombatEventKind.NpcWithdrawOffer, CombatActor.Npc, NameOf(ActorOf(m)), null, null, null, text);
         }
         else if ((m = YouKilled.Match(text)).Success && Coded(line, Code.YouKilled))
         {
-            // Written from the player's side, so always an ending of the player's own fight, named or
-            // not. Emitted BEFORE the encounter can close: closing flips InCombat to false (e.g. a
-            // ClogWriter listening to InCombatChanged) - the closing line itself must still land
-            // inside that encounter's record, not be dropped after it's already shut.
+            // Written from the player's side, so an ending of the player's own fight, named or not.
+            // Emitted before the encounter can close: closing flips InCombat to false (a ClogWriter
+            // listening to InCombatChanged), and the closing line must land inside that encounter's
+            // record.
             Ending(ActorOf(m), UnseenOutcome.Killed, ownFight: true,
                 timestampUtc, CombatEventKind.Kill, CombatActor.Player, text);
         }
         else if ((m = NpcDroppedDead.Match(text)).Success && line.HasNoCode)
         {
-            // The eighth end - you lost the creature (FightOutcome.NoMore). It died without the
-            // player landing the last blow, so no "You have killed the X." arrives to close it. Actor is the NPC, not the player -
-            // whatever finished it, it was not our swing, and the line does not say whose poison it
-            // was. Uncoded, so only for a creature engaged; a named ending of an engaged creature is
-            // its row's whatever the code says.
+            // The eighth end: you lose the creature (FightOutcome.NoMore). It died without the player
+            // landing the last blow, so no "You have killed the X." arrives. Actor is the NPC; the
+            // line does not say whose poison it was. Uncoded, so only for a creature engaged; a named
+            // ending of an engaged creature is its row's whatever the code says.
             var deadNpc = m.Groups["npc"].Value;
             if (_active.Contains(deadNpc))
                 Ending(UnseenActor.Named(deadNpc), UnseenOutcome.Died, ownFight: true,
@@ -858,10 +775,9 @@ public sealed class CombatTracker
         }
         else if ((m = NpcPassedOn.Match(text)).Success && line.HasNoCode)
         {
-            // Backstop, not a terminator: after any matched end this creature is already gone from
-            // _active and this line is the trailing prose it has always been. Still here means we
-            // missed the real end, and this is MUD2's last word on the creature - so close it, and
-            // let the event stand in the clog as the evidence that a line went unmatched.
+            // Backstop, not a terminator: after any matched end this creature is gone from _active and
+            // this line is trailing prose. Still being here means the real end was missed, so the
+            // fight closes and the event stands in the clog as evidence that a line went unmatched.
             var goneNpc = m.Groups["npc"].Value;
             if (_active.Contains(goneNpc))
                 Ending(UnseenActor.Named(goneNpc), UnseenOutcome.Died, ownFight: true,
@@ -870,60 +786,49 @@ public sealed class CombatTracker
         else if ((m = NpcKilledYou.Match(text)).Success && Coded(line, Code.TheyKilledYou))
         {
             PlayerKilled(ActorOf(m), timestampUtc, text);
-            // Player death ends the WHOLE encounter unconditionally - a dead player cannot keep
-            // fighting anyone else in the same room, regardless of how many other NPCs are still
-            // engaged. Using the ordinary single-NPC Ending() here would leave the rest of _active
-            // dangling open (a latent bug: death is routinely followed immediately by a
-            // disconnect/quit with no further lines to ever empty it), so the encounter would
-            // linger open until ForceEnd's generic "reset/disconnect" close instead of a clean,
-            // correctly-attributed KilledByNpc close.
+            // Player death ends the whole encounter: a dead player fights no one else in the room.
+            // The single-NPC Ending() would leave the rest of _active open until ForceEnd's generic
+            // reset/disconnect close, since death is routinely followed by a disconnect/quit with no
+            // further lines; this gives a KilledByNpc close instead.
             EndAll(timestampUtc);
         }
         else if ((m = NpcKilledYouNarrative.Match(text)).Success && Marked(line, Code.TheyKilledYou))
         {
-            // Non-fightbrief phrasing carries no per-line C1 hit/miss detail at all, so this may
-            // be the ONLY combat line we can classify in an entire narrative-mode fight - treat
-            // it as authoritative regardless. When blind, the game says "someone" instead of naming
-            // the killer - the live scenario that surfaced this gap was a single vampire that
-            // blinded then slept the player before landing the killing blow - and the line then
-            // names the unseen group, never a Creature.
+            // Non-fightbrief phrasing carries no per-line C1 hit/miss detail, so this may be the only
+            // combat line classified in an entire narrative-mode fight; it is treated as
+            // authoritative. When blind, the game says "someone" instead of naming the killer
+            // (observed: a vampire that blinded then slept the player before the killing blow), and
+            // the line then names the unseen group, never a Creature.
             PlayerKilled(ActorOf(m), timestampUtc, text);
             EndAll(timestampUtc);
         }
         else if (((m = MutualWithdraw.Match(text)).Success && Marked(line, Code.FightEndsWithdraw))
                  || ((m = PlayerMutualWithdraw.Match(text)).Success && Coded(line, Code.FightEndsWithdraw)))
         {
-            // Per-creature: a withdraw zeroes only the fight it names. It reads
-            // like a player-side terminator - the player agreed to it - but it is an agreement with
-            // ONE creature, and anything else in a pack goes on swinging.
+            // Per-creature: a withdraw zeroes only the fight it names. It is an agreement with one
+            // creature, and anything else in a pack goes on swinging.
             //
-            // Two sentences for one event, differing in which side is the subject: the creature
-            // accepted ("The banshee withdraws from your fight, and so do you.") or the player did
-            // ("You withdraw from your fight with someone, and that person does too."). They mean
-            // the same thing and are reported as one kind. Actor stays the NPC in both, because
-            // Withdrawn is an agreement rather than an act by either side. Both say "your fight", so
-            // both are endings of the player's own fight.
+            // Two sentences for one event, differing in the subject: the creature accepted ("The
+            // banshee withdraws from your fight, and so do you.") or the player did ("You withdraw
+            // from your fight with someone, and that person does too."). Reported as one kind. Actor
+            // is the NPC in both: Withdrawn is an agreement, not an act by either side. Both say
+            // "your fight", so both end the player's own fight.
             Ending(ActorOf(m), UnseenOutcome.Withdrew, ownFight: true,
                 timestampUtc, CombatEventKind.Withdrawn, CombatActor.Npc, text);
         }
         else if ((m = NpcFleeFailed.Match(text)).Success && CodedFlee(line, true))
         {
-            // Matched BEFORE NpcFled, because "has fled by trying to go" also contains "has fled by"
-            // and the two must never be confused - see NpcFleeFailed's own remarks.
+            // Matched before NpcFled: "has fled by trying to go" also contains "has fled by" (see
+            // NpcFleeFailed).
             //
-            // This DOES end the fight, and it ends it for real rather than merely interrupting it:
-            // fleeing ends combat with all creatures attacking the player, even when the flee fails.
-            // The creature is still in the room but it is NOT still fighting - "You can fight it
-            // no longer." trails this in the same frame saying so - and the player must attack again
-            // to re-engage. Across 128 NpcFleeFailed events in the clog corpus, not one is followed
+            // This ends the fight: fleeing ends combat with all creatures attacking the player, even
+            // when the flee fails. The creature is still in the room but not still fighting ("You can
+            // fight it no longer." trails this in the same frame), and the player must attack again to
+            // re-engage. EVIDENCE: across 128 NpcFleeFailed events in the clog corpus, none is followed
             // by a swing from that creature before a fresh FightStart.
             //
-            // Each re-engagement is its own encounter (its own frame, its own attack command, and its
-            // own weapon selection) - a fight the player walked away from stays "in combat", with no
-            // line left that could ever close it, unless this closes it here.
-            //
-            // Per-creature, not EndAll: only this creature's fight ended, and anything else in a pack
-            // is still swinging.
+            // Each re-engagement is its own encounter (its own frame, attack command and weapon
+            // selection). Per-creature, not EndAll: anything else in a pack is still swinging.
             CreatureFlight(line, m, UnseenOutcome.FleeFailed, CombatEventKind.NpcFleeFailed, timestampUtc, text);
         }
         else if ((m = NpcFled.Match(text)).Success && CodedFlee(line, true))
@@ -932,15 +837,13 @@ public sealed class CombatTracker
         }
         else if (YouFleeFailed.IsMatch(text) && CodedFlee(line, false))
         {
-            // Matched BEFORE YouFled for the same reason NpcFleeFailed precedes NpcFled: keep the
-            // failed form's own reading of the sentence, never the successful one's. (The two patterns
-            // cannot actually collide - "by trying to go" does not satisfy "by going" - but the
-            // ordering states the intent rather than relying on that.)
+            // Matched before YouFled, as NpcFleeFailed precedes NpcFled. (The patterns cannot collide:
+            // "by trying to go" does not satisfy "by going".)
             //
-            // EndAll despite the player never leaving the room: the flee FAILED, yet MUD2 still zeroed
-            // the fight count. Every open fight is over and the player must re-attack from scratch.
-            // Unlike a withdraw (which is an agreement with one creature), this is the player's own
-            // combat state being reset, so it cannot be scoped to a single opponent.
+            // EndAll although the player did not leave the room: MUD2 zeroed the fight count, so every
+            // open fight is over and the player must re-attack. Unlike a withdraw (an agreement with
+            // one creature), this resets the player's own combat state, so it is not scoped to one
+            // opponent.
             Emit(timestampUtc, CombatEventKind.YouFleeFailed, CombatActor.Player, null, null, null, null, text);
             EndAll(timestampUtc);
         }
@@ -953,35 +856,30 @@ public sealed class CombatTracker
         }
         else if ((m = FightEndOther.Match(text)).Success && Coded(line, Code.FightEndsOther))
         {
-            // Always a trailing acknowledgment of an end already stated on an earlier line of the
-            // SAME frame - so the fight it refers to is normally closed before this line is reached,
-            // by NpcFleeFailed or NpcFled (or a kill, or the poison death above). Verified 27/27
-            // against the research capture for the "has fled by going <dir>." case.
+            // A trailing acknowledgment of an end already stated earlier in the same frame, so the
+            // fight it refers to is normally closed before this line, by NpcFleeFailed or NpcFled (or
+            // a kill, or the poison death above). EVIDENCE: verified 27/27 against the research
+            // capture for the "has fled by going <dir>." case.
             //
-            // The pronoun forms ("it", "him", "her") stay informational, and for the original reason:
-            // they name no creature, so promoting one to an independent terminator would close OTHER
-            // still-active fights in a pack.
+            // The pronoun forms ("it", "him", "her") stay informational: they name no creature, so
+            // promoting one to a terminator would close other still-active fights in a pack.
             //
-            // The NAMED form ("You can fight the wyvern no longer.") is different - it says who, so
-            // it closes that one fight and nothing else. In every frame observed it arrives after the
-            // end it acknowledges and closes nothing; the point is the frames we have not observed,
-            // where it is the only line that both states an end and identifies its creature.
+            // The named form ("You can fight the wyvern no longer.") says who, so it closes that one
+            // fight only. In every frame observed it arrives after the end it acknowledges and closes
+            // nothing; it matters for frames not observed, where it is the only line that states an
+            // end and identifies its creature.
             //
-            // Named or not, it is ignored for a creature we are not fighting. MUD2 stacks several end
-            // messages in a frame and this one can land AFTER the fight was already closed by another
-            // of them - which is exactly the captured wyvern frame, where the poison death closes the
-            // fight two lines earlier. So a name that is not on the roster is a trailing
-            // acknowledgment of something already dealt with, and the right response is nothing at all.
-            //
-            // Not merely tidy: FightHistoryRecorder has no in-combat guard, so a named event is enough
-            // to get-or-CREATE a bucket, and one created after the encounter's flush is written out by
-            // the next flush as a zero-swing row - a second fight against the same creature that never
-            // happened. The recorder also refuses to create a fight outside an open encounter,
-            // so the two layers guard it independently; this side is pinned by
-            // CombatTrackerTests.FightEndOther_NamingACreatureWeAreNotFighting_ReportsNoName.
-            // A named line stays named: an engaged Creature's own ending, or - coded, with a slot
-            // available - that slot's conclusion with the name kept. A named line for anyone else
-            // is a bystander's and moves nothing; it never becomes an anonymous ending.
+            // Named or not, it is ignored for a creature not being fought. This line can land after
+            // another end message closed the fight (the captured wyvern frame: the poison death
+            // closes it two lines earlier), so a name not on the roster is a trailing
+            // acknowledgment and nothing happens. FightHistoryRecorder has no in-combat guard: a named
+            // event is enough to get-or-create a bucket, and one created after the encounter's flush
+            // is written by the next flush as a zero-swing row. The recorder also refuses to create a
+            // fight outside an open encounter, so each layer guards it independently; this side is
+            // pinned by CombatTrackerTests.FightEndOther_NamingACreatureWeAreNotFighting_ReportsNoName.
+            // A named line stays named: an engaged Creature's own ending, or, coded with a slot
+            // available, that slot's conclusion with the name kept. A named line for anyone else is a
+            // bystander's and moves nothing; it never becomes an anonymous ending.
             UnseenActor? ended;
             if (m.Groups["npc"].Success)
             {
@@ -1014,15 +912,14 @@ public sealed class CombatTracker
         }
         else if ((m = WeaponUnusable.Match(text)).Success && line.HasNoCode)
         {
-            // Matched BEFORE WeaponEquip below purely for readability; the two patterns cannot
-            // collide ("cannot use ... to fight now!" vs "are now using ... to fight!").
+            // Matched before WeaponEquip below; the patterns cannot collide ("cannot use ... to fight
+            // now!" vs "are now using ... to fight!").
             Emit(timestampUtc, CombatEventKind.WeaponUnusable, CombatActor.Player, null, m.Groups["weapon"].Value, null, null, text);
         }
         else if ((m = WeaponAlreadyInUse.Match(text)).Success && line.HasNoCode)
         {
-            // Reported as WeaponEquip: the line states which weapon is in use, which is precisely what
-            // that kind means. No Begin(), for WeaponEquip's own reason below - the line names no
-            // creature, so there is nothing to open an encounter against.
+            // Reported as WeaponEquip: the line states which weapon is in use. No Begin() (see
+            // WeaponEquip below): the line names no creature.
             Emit(timestampUtc, CombatEventKind.WeaponEquip, CombatActor.Player, null, m.Groups["weapon"].Value, null, null, text);
         }
         else if (LifeConcluding.IsMatch(text) && Coded(line, Code.TheyKilledYou))
@@ -1033,24 +930,22 @@ public sealed class CombatTracker
         }
         else if ((m = WeaponEquip.Match(text)).Success && line.HasNoCode)
         {
-            // No Begin() here, deliberately: this line names no NPC, so there is nothing to open an
-            // encounter AGAINST. It arrives between "You attack the thief." and the first blow. With
-            // the unarmed attack form matched (see PlayerAttackStartUnarmed), the encounter is already
-            // open by the time this fires and the weapon lands on it. (NpcWeaponEquip below DOES
-            // Begin(), because that line does name its NPC.)
+            // No Begin(): this line names no NPC, so there is nothing to open an encounter against. It
+            // arrives between "You attack the thief." and the first blow; with the unarmed attack form
+            // matched (see PlayerAttackStartUnarmed) the encounter is already open and the weapon
+            // lands on it. (NpcWeaponEquip below calls Begin() because that line names its NPC.)
             Emit(timestampUtc, CombatEventKind.WeaponEquip, CombatActor.Player, null, m.Groups["weapon"].Value, null, null, text);
         }
         else if ((m = NpcWeaponEquip.Match(text)).Success && line.HasNoCode)
         {
-            // Confirmed live: "The zombie has started to use the fork to fight!" mid-fight,
-            // following ordinary miss/miss lines that named it, so it's already an active
-            // participant - but Begin() defensively in case this is somehow the first line
-            // naming that NPC (mirrors YouHit's own defensive Begin() for the same reason).
+            // Confirmed live: "The zombie has started to use the fork to fight!" mid-fight, following
+            // miss lines that named it, so it is already a participant; Begin() is called in case
+            // this is the first line naming that NPC (as YouHit does).
             //
             // An invisible opponent's weapon is anonymous too ("Someone has started to use something
-            // to fight!"), and unlike the creature it cannot be recovered - so the weapon is null
-            // rather than the word "something". See this pattern's own remarks. The anonymous form
-            // is the group's, and only inside an encounter: it is not a start and opens nothing.
+            // to fight!") and cannot be recovered, so the weapon is null, not the word "something"
+            // (see the pattern's remarks). The anonymous form is the group's, only inside an
+            // encounter; it is not a start and opens nothing.
             var who = ActorOf(m);
             if (who.Name is { } armed)
             {
@@ -1067,28 +962,26 @@ public sealed class CombatTracker
         else if ((m = NpcStaminaRead.Match(text)).Success && Coded(line, Code.Diagnose))
         {
             // A measurement, not a combat state change: no Begin(), and it is reported whether or not
-            // the creature is engaged, since diagnosing something BEFORE picking a fight with it is
-            // the whole point of carrying a stethoscope. The bracket travels in the range fields the
-            // damage lines already use.
+            // the creature is engaged (a creature can be diagnosed before the fight). The bracket
+            // travels in the range fields the damage lines use.
             Emit(timestampUtc, CombatEventKind.NpcStaminaRead, CombatActor.Npc, m.Groups["npc"].Value, null,
                 int.Parse(m.Groups["lo"].Value, System.Globalization.CultureInfo.InvariantCulture),
                 int.Parse(m.Groups["hi"].Value, System.Globalization.CultureInfo.InvariantCulture), text);
         }
         else if (line.Kind == LineKind.CreatureInvisible || (NpcFadedFromView.IsMatch(text) && FadeCoded(line)))
         {
-            // The creature turned invisible. Not a state change to the fight - it runs on exactly as
-            // it was - but from here MUD2 stops naming this one and writes "someone" instead, so its
-            // row is parked in the unseen group until a line names it again.
+            // The creature turned invisible. The fight runs on as before, but from here MUD2 writes
+            // "someone" for this one, so its row is parked in the unseen group until a line names it
+            // again.
             //
-            // The code (04.00.05) is what detects it and the prose only reads the name out, which is
-            // the arrangement LineKind.FightEnd already uses. With a wording we do not know and one
-            // creature engaged, that one is parked; with several, none is. A wrong park costs a row
-            // drawn inside the group for a moment, never a credit.
+            // The code (04.00.05) detects it and the prose reads the name out, as for
+            // LineKind.FightEnd. With an unknown wording and one creature engaged, that one is parked;
+            // with several, none is. A wrong park draws a row inside the group for a moment, never a
+            // credit.
             //
-            // Engaged creatures only, for the reason the health-rung lines give: something across
-            // the room turning invisible is not this fight's business. It costs the case on the wire
-            // where the man faded while fighting a FOX and the player attacked him afterwards: that
-            // fight opens against the unseen group.
+            // Engaged creatures only, as for the health-rung lines. This misses the case on the wire
+            // where the man faded while the player fought a fox and then attacked him: that fight
+            // opens against the unseen group.
             var named = NpcFadedFromView.Match(text);
             var gone = named.Success ? named.Groups["npc"].Value
                      : _active.Count == 1 ? _active.First()
@@ -1115,28 +1008,21 @@ public sealed class CombatTracker
         }
         else if (line.HasNoCode && InventoryChangeLines.TryParse(text, out var moveKind, out var movedItem, out var movedInto))
         {
-            // The four loadout lines, from the one place that owns their wordings (see
-            // InventoryChangeLines - MudSession fires the in-combat FES,FEI probe off the same
-            // patterns, and they must not drift apart).
-            //
-            // A drop is only interesting to the PANEL when what hit the floor is what we were
-            // fighting with: fleeing drops your weapon automatically, so it arrives in the same tick
-            // as a flee with no WeaponBroke to explain it, and the panel would otherwise keep the
-            // weapon on screen. All four are interesting to the CLOG, where each one paired with the
-            // stat readings either side of it is one object's dexterity and strength cost.
+            // The four loadout lines, from InventoryChangeLines, the one place that owns their
+            // wordings (MudSession fires the in-combat FES,FEI probe off the same patterns). All four
+            // are forwarded as events.
             EventOccurred?.Invoke(new CombatEvent(
                 timestampUtc, KindOf(moveKind), CombatActor.Player, null, movedItem, null, null, text,
                 Container: movedInto));
         }
         else if (Coded(line, Code.Information) && NpcHealthRungs.TryParse(text, out var hurtNpc, out var rung, out var phrase))
         {
-            // Matched last, and deliberately: "The X looks ..." is the most permissive shape in this
-            // whole chain, so every pattern that could share it gets first refusal.
+            // Matched last: "The X looks ..." is the most permissive shape in this chain, so every
+            // pattern that could share it goes first.
             //
-            // No Begin(), and reported only for an NPC ALREADY engaged. The identical line appears in
-            // room descriptions, so a wounded creature standing across the room would otherwise open
-            // an encounter against something the player has never touched - and in a permadeath game
-            // a phantom opponent on the panel is worse than a missing one.
+            // No Begin(), and reported only for an NPC already engaged. The identical line appears in
+            // room descriptions, so a wounded creature across the room would otherwise open an
+            // encounter against something the player never touched.
             if (_active.Contains(hurtNpc))
             {
                 EventOccurred?.Invoke(new CombatEvent(
@@ -1146,14 +1032,11 @@ public sealed class CombatTracker
         }
         else if (line.Kind == LineKind.FightStart && (m = CodedStartSubject.Match(text)).Success)
         {
-            // Reached only when NOTHING above matched the wording, and the server nonetheless tagged
-            // this line 08.00 - a fight start. Same construction as the FightEnd branch below and
-            // for the same reason: every start wording this file has ever missed arrived correctly
-            // coded. The prose here only says WHICH Creature and who moved first; an unknown
-            // wording costs the weapon, never the fight. Deliberately last in the chain, so the
-            // wordings above keep supplying the actor and weapon they always have.
-            // An anonymous subject or object opening a fight is a new slot, exactly as in
-            // NpcAboutToAttack.
+            // Reached when nothing above matched the wording but the server tagged the line 08.00, a
+            // fight start. The same construction as the FightEnd branch below. The prose says which
+            // Creature and who moved first; an unknown wording costs the weapon, not the fight. Last
+            // in the chain, so the wordings above keep supplying the actor and weapon. An anonymous
+            // subject or object opening a fight is a new slot, as in NpcAboutToAttack.
             CombatActor actor;
             string named;
             if (m.Groups["obj"].Success)
@@ -1179,14 +1062,13 @@ public sealed class CombatTracker
         }
         else if (line.Kind == LineKind.FightEnd)
         {
-            // Reached only when NOTHING above matched the wording, and the server nonetheless tagged
-            // this line C08.10/11/12 - a fight end. The code is the evidence; the prose was only ever
-            // how we identify WHICH creature, so an unknown phrasing costs us the name and no more.
-            //
-            // This branch is the whole reason for LineKind.FightEnd. Every wording bug this file has
-            // had was a correctly-coded line that no regex here recognised, and each one cost a fight
-            // that never closed - so the untranslated line is now caught rather than ignored, and lands
-            // in the clog verbatim, which is how the next unknown wording gets found.
+            // Reached when nothing above matched the wording but the server tagged the line
+            // C08.10/11/12, a fight end. The code is the evidence; the prose identifies which
+            // creature, so an unknown phrasing costs the name. A correctly coded line no regex
+            // recognised is caught here (LineKind.FightEnd) and lands in the clog verbatim, which is
+            // how the next unknown wording is found. EVIDENCE: the three missed wordings in
+            // docs/MUD2-fight-ends.md (a creature's failed flee, the player's failed flee, a named
+            // "no longer" line) were correctly coded on the wire.
             if (SoleOnFightEnd(line, WordIn(text)) is { } who)
                 Ending(who, UnseenOutcome.Ended, ownFight: true,
                     timestampUtc, CombatEventKind.FightEndOther, CombatActor.Player, text);
@@ -1196,42 +1078,40 @@ public sealed class CombatTracker
     }
 
     /// <summary>
-    /// The one creature that a nameless but server-confirmed fight end can only be about, or null
-    /// when that is a guess.
+    /// The one creature a nameless but server-confirmed fight end can only be about, or null when
+    /// that is a guess.
     ///
-    /// <para>Requires the C1 code (<see cref="LineKind.FightEnd"/>): the prose alone is never
-    /// trusted to close a fight it does not name.</para>
+    /// <para>Requires the C1 code (<see cref="LineKind.FightEnd"/>); the prose alone does not close a
+    /// fight it does not name.</para>
     ///
-    /// <para><b>And requires that nothing has ended in this frame yet.</b> In a pack, MUD2 kills one
-    /// creature and then prints the trailing "You can fight it no longer." for THAT fight, in the
-    /// same frame:
+    /// <para>Requires that nothing has ended in this frame yet. In a pack, MUD2 kills one creature and
+    /// prints the trailing "You can fight it no longer." for that fight, in the same frame:
     /// <code>
     /// The goat0 is glaring at you madly.
     /// The ram1 is glaring at you madly.
     /// You have killed the goat0.        &lt;- closes goat0, leaving ram1 the only one active
     /// You can fight it no longer.      &lt;- refers to goat0, but "exactly one active" now means ram1
     /// </code>
-    /// so without this guard the survivor's fight would be closed while it was still swinging.</para>
+    /// Without this guard the survivor's fight would be closed while it was still swinging.</para>
     ///
-    /// <para>So once anything has ended in the frame being read, an unnamed end is assumed to be
-    /// acknowledging that one and closes nothing. Frame scope is what the evidence supports and no
-    /// more: the class's load-bearing guarantee is that every end prints inside a single frame, so an
-    /// echo cannot be separated from its own end by a prompt - not the whole encounter, since a
-    /// pack's last survivor can have a genuinely unmatched end frames after an unrelated creature
-    /// died earlier in the same encounter.</para>
+    /// <para>Once anything has ended in the frame being read, an unnamed end is assumed to acknowledge
+    /// that one and closes nothing. The scope is the frame, not the encounter: this assumes every end
+    /// prints inside one frame, so an echo is not separated from its end by a prompt, and a pack's
+    /// last survivor can have an unmatched end frames after an unrelated creature died earlier in the
+    /// same encounter.</para>
     ///
-    /// <para>Where it does abstain, the fight stays open, with <see cref="NoteRoomChanged"/> as the
+    /// <para>Where it abstains the fight stays open, with <see cref="NoteRoomChanged"/> as the
     /// floor.</para>
     ///
-    /// <para>Best-effort by nature. Same caution as NpcKilledYouNarrative's "sole active participant":
-    /// our roster is what we managed to observe, not necessarily what is in the room.</para>
+    /// <para>Best-effort: as for NpcKilledYouNarrative's "sole active participant", the roster is what
+    /// was observed, not necessarily what is in the room.</para>
     ///
-    /// <para><b>Who it can be about.</b> One named Creature and no anonymous slot: that Creature, unless
-    /// it is parked in the unseen group - then the line is an anonymous ending, and the book's counting
-    /// decides whose it was. Any anonymous slot open: an anonymous ending (with one slot and no row,
-    /// of that slot's word), so a fight against an opponent the player never saw named - an ogre dying
-    /// of poison in the dark - can still close. Otherwise nothing. <paramref name="word"/> is the word
-    /// the line's pronoun points at.</para>
+    /// <para>Who it can be about: with one named Creature and no anonymous slot, that Creature, unless
+    /// it is parked in the unseen group, in which case the line is an anonymous ending and the book's
+    /// counting decides whose it was. With any anonymous slot open, an anonymous ending (with one slot
+    /// and no row, of that slot's word), so a fight against an opponent the player never saw named (an
+    /// ogre dying of poison in the dark) can still close. Otherwise nothing.
+    /// <paramref name="word"/> is the word the line's pronoun points at.</para>
     /// </summary>
     private UnseenActor? SoleOnFightEnd(StyledLine line, SomeKind word)
     {
@@ -1291,11 +1171,10 @@ public sealed class CombatTracker
     /// it, "It's light enough to see now!" and any coded room entry end it.</item>
     /// </list>
     ///
-    /// <para>A level, not an edge - a repeat of the current value is a no-op - so the FES path
-    /// clears a blind the coded line set even when no heartbeat ever saw the blind state itself.
-    /// <paramref name="reason"/> names the signal that changed it and is recorded verbatim in the
-    /// synthesised event's raw text, exactly as <see cref="ForceEnd"/>'s is, so a clog says which
-    /// source spoke.</para>
+    /// <para>A level, not an edge: a repeat of the current value is a no-op, so the FES path clears a
+    /// blind the coded line set even when no heartbeat saw the blind state. <paramref name="reason"/>
+    /// names the signal that changed it and is recorded verbatim in the synthesised event's raw text,
+    /// as <see cref="ForceEnd"/>'s is, so a clog says which source spoke.</para>
     /// </summary>
     public void NoteCannotSee(bool cannotSee, DateTime timestampUtc, string reason)
     {
@@ -1335,20 +1214,14 @@ public sealed class CombatTracker
     }
 
     /// <summary>
-    /// The player is in a different room than they were. Closes any open encounter.
+    /// The player is in a different room than before. Closes any open encounter.
     ///
-    /// <para><b>You cannot walk out of a fight in MUD2.</b> Movement is refused while fighting, and
-    /// leaving costs a flee - which prints its own line and is already handled. So a room change is
-    /// proof the fight is over, whatever we think, and it is the one such proof that does not depend
-    /// on having matched any particular sentence. That makes it the right backstop for an end
-    /// phrased in a way nothing here matches, which would otherwise leave combat stuck until
-    /// logout.</para>
-    ///
-    /// <para>Deliberately NOT silent: it force-ends with its own reason string, so an encounter
-    /// closed this way is visibly closed by the backstop rather than by evidence, and the clog says
-    /// so. Every time this fires there is an unmatched line to go and find. It cannot fix a fight
-    /// the player is still standing in - only leaving does that - so it is a floor on how long a
-    /// phantom fight can persist, not a substitute for parsing the end.</para>
+    /// <para>Backstop for an end whose wording nothing here matches. Movement is refused while
+    /// fighting and leaving costs a flee, so a room change ends the fight (docs/MUD2-fight-ends.md;
+    /// no capture holds a refusal line). The force end carries
+    /// its own reason string, so the clog shows an encounter closed by the backstop rather than by a
+    /// matched line, and each firing marks an unmatched line to find. It bounds how long a phantom
+    /// fight can persist; it does not replace parsing the end.</para>
     /// </summary>
     public void NoteRoomChanged(DateTime timestampUtc)
     {
@@ -1357,12 +1230,12 @@ public sealed class CombatTracker
     }
 
     /// <summary>
-    /// Emits <see cref="CombatEventKind.EncounterForceEnded"/>, NOT <see cref="CombatEventKind.FightEndOther"/>:
-    /// this event means "every open fight is over", where an unnamed FightEndOther means "some fight
-    /// already stated as ended is being acknowledged, without saying which". The aggregator rightly
-    /// refuses to close a pack's other participants on an unnamed line, so a reset reported the second
-    /// way leaves every fight live on the rail. Emitted before the state teardown below so a consumer
-    /// that acts on InCombatChanged(false) sees the fights already resolved.
+    /// Emits <see cref="CombatEventKind.EncounterForceEnded"/>, not
+    /// <see cref="CombatEventKind.FightEndOther"/>: this event means every open fight is over, where
+    /// an unnamed FightEndOther acknowledges an end already stated, without saying which. The
+    /// aggregator does not close a pack's other participants on an unnamed line, so a reset reported
+    /// as FightEndOther would leave every fight live on the rail. Emitted before the state teardown
+    /// so a consumer acting on InCombatChanged(false) sees the fights already resolved.
     /// </summary>
     private void ForceEndLocked(DateTime timestampUtc, string reason)
     {
@@ -1394,16 +1267,15 @@ public sealed class CombatTracker
             _book.SightLost();
         if (_wokenThisFrame)
             _book.WokenUp();
-        // Load-bearing, not redundant with the frame boundary: MUD2 will close one encounter and
-        // open the next in the SAME frame (see this class's remarks), and with no prompt between
-        // them this is the only thing that clears a true left by the previous encounter's last
-        // kill. Without it the new encounter's first unnamed end could not be rescued.
+        // One encounter can close and the next open in the same frame (see this class's remarks),
+        // with no prompt between, so the previous encounter's last kill would otherwise leave this
+        // set and the new encounter's first unnamed end could not be rescued.
         _endedThisFrame = false;
         InCombatChanged?.Invoke(true);
     }
 
-    /// <summary>A fight OPENING on a coded start: a named Creature's row, or one more anonymous slot -
-    /// the only place the slot count rises, because every attacker announces itself.</summary>
+    /// <summary>A fight opening on a coded start: a named Creature's row, or one more anonymous
+    /// slot.</summary>
     private void StartFight(UnseenActor who, DateTime timestampUtc)
     {
         Begin(who.Name, timestampUtc);
@@ -1576,9 +1448,8 @@ public sealed class CombatTracker
         => EventOccurred?.Invoke(new CombatEvent(ts, kind, actor, npc, weapon, lo, hi, raw,
             Outcome: outcome, Unseen: unseen, ConcludedName: concludedName));
 
-    /// <summary>Which event kind reports one parsed loadout line. Four kinds rather than one because
-    /// the four are different facts - see CombatEventKind.ItemStowed for why a container move must not
-    /// be collapsed into a drop.</summary>
+    /// <summary>The event kind for one parsed loadout line; see CombatEventKind.ItemStowed for why a
+    /// container move is not a drop.</summary>
     private static CombatEventKind KindOf(InventoryChangeKind kind) => kind switch
     {
         InventoryChangeKind.Dropped   => CombatEventKind.ItemDropped,

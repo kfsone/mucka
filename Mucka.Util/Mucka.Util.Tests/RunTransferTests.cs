@@ -174,8 +174,8 @@ public sealed class RunTransferTests : IDisposable
     [Fact]
     public void TwoLoginsWhoseEncountersBeganInTheSameMillisecond_EachKeepTheirOwnChildren()
     {
-        // The case the old millisecond key could not express: both logins' encounters carry the same
-        // start instant, and every child used to be copied once per login, doubling it.
+        // Both logins' encounters carry the same start instant; each child is copied once, not once
+        // per login.
         AddRun("a.db", "www.mud2.com", 1_000_000, 1_100_000, logins: 2);
         RunTransfer.Export(PathOf("a.db"), PathOf("a.export"));
 

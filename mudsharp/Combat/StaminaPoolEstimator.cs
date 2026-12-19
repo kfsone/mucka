@@ -156,9 +156,9 @@ public sealed record StaminaPoolEstimate(
 /// it was still standing after a known amount of damage, and that it stopped being so on a known
 /// blow.
 ///
-/// <para><b>What this replaced, and why.</b> A prior estimator took the median total damage of
-/// fights that ended in a kill. Every such sample includes the killing blow's overkill, so it reads
-/// high - a different quantity (how much damage a kill costs), not a worse version of this one.</para>
+/// <para>Rejected: the median total damage of fights that ended in a kill. Each sample includes the
+/// killing blow's overkill, so it measures what a kill costs, not the creature's stamina, and reads
+/// high.</para>
 ///
 /// <para><b>What the published figures are worth.</b> MUD2 never prints a creature's stamina
 /// directly (see the rung item below); the only outside figures are docs/bestiary.tsv, documented in

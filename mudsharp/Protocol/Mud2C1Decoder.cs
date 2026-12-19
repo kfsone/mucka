@@ -73,8 +73,8 @@ internal sealed class Mud2C1Decoder
     private bool _c95LogoutSeenNewline;
 
     // Which C11 sub-code opened the current StatusPhraseData capture. Set in Dispatch, read in
-    // MatchStatusPhrase. The disabling family (11 00 / 11 01) covers blind/deaf/dumb/cripple/glow
-    // - only glow is ours, so the bracketed phrase disambiguates it from the ailments.
+    // MatchStatusPhrase. The disabling family (11 00 / 11 01) is shared by
+    // blind/deaf/dumb/cripple/glow; the bracketed phrase tells them apart (see MatchStatusPhrase).
     private enum C11Capture { EnhanceStart, EnhanceEnd, DisableStart, DisableEnd }
     private C11Capture _c11Capture;
 
@@ -110,8 +110,8 @@ internal sealed class Mud2C1Decoder
     /// for Clio's instant txfes). Suppressed inside FEW/FEI/FEX response contexts -
     /// codes there are part of a probe reply, not a state change.
     ///
-    /// Hints are protocol FACTS ("this code implies X may have changed"); MudSession decides
-    /// what to actually probe. Stat categories (AllStats subsets) do not fire off-cadence
+    /// Hints are protocol facts ("this code implies X may have changed"); MudSession decides
+    /// what to probe. Stat categories (AllStats subsets) do not fire off-cadence
     /// probes - inline text carries combat deltas and routine FES catches the rest; only
     /// Inventory/WhoList hints trigger reactive probes. Per-code classification (which probes
     /// a code can justify):
@@ -120,7 +120,7 @@ internal sealed class Mud2C1Decoder
     ///   C09 speakers -> FEW-relevant, but FEW rides every beat anyway | C11 spells -> stats
     ///   C13 -> none | C14 weather -> stats | C15..C17 -> none | C18 events -> stats
     ///   C19/C20 -> none.
-    /// PLAIN text (no code at all) -> FEI, hinted by the PARSER at line finalisation
+    /// Plain text (no code at all) -> FEI, hinted by the parser at line finalisation
     /// (_plainTextOnLine): item-moving command responses ("You drop the sword.") are un-coded.
     /// </summary>
     private void Hint(StaleStats kinds)
@@ -154,9 +154,8 @@ internal sealed class Mud2C1Decoder
             _catchDepths.Clear();
             SettleScopes();
         }
-        // The FIRST frame to open a scope owns it: a nested re-send of the same code (e.g. the
-        // inner C09 around a quoted word inside a speaker message) must not re-anchor the scope
-        // to the inner frame, or it would end at the inner pop - one level too early.
+        // The first frame to open a scope owns it, so a nested re-send of the same code (the inner
+        // C09 around a quoted word in a speaker message) does not end the scope at the inner pop.
         opens &= ~_activeScopes;
         _colorStack.Push(new ColorFrame(s, opens, Code: _dispatching));
         _activeScopes |= opens;
@@ -164,11 +163,10 @@ internal sealed class Mud2C1Decoder
     }
 
     /// <summary>
-    /// Attach <paramref name="scope"/> to the TOP stack frame, stripping it from any earlier
-    /// frame first. For scopes whose open decision comes after the colour push (the C01 prompt
-    /// gate) - and where, unlike Apply's first-frame-owns rule, a re-open means the previous
-    /// container lost its pop and the NEW frame must own the scope (the stale frame would
-    /// otherwise keep it alive until the next C00 reset).
+    /// Attaches <paramref name="scope"/> to the top stack frame, stripping it from any earlier frame.
+    /// For scopes whose open decision comes after the colour push (the C01 prompt gate). Unlike
+    /// Apply's first-frame-owns rule, a re-open means the previous container lost its pop, so the
+    /// new frame owns the scope.
     /// </summary>
     private void MoveScopeToTop(C1Scope scope)
     {
@@ -224,22 +222,19 @@ internal sealed class Mud2C1Decoder
 
         SettleScopes();
 
-        // Restore style to default when the C1 color stack is fully unwound.
-        // Clio ignores this case (pop() == -1, commented out), but we must explicitly reset
-        // Ansi.CurrentStyle or subsequent text inherits the last C1 color (e.g. BLUE from
-        // the wire prompt preamble, making command echoes appear in prompt color).
+        // Style returns to default when the C1 colour stack is fully unwound. Clio ignores this
+        // case (pop() == -1, commented out); here Ansi.CurrentStyle is reset, or later text
+        // inherits the last C1 colour (e.g. BLUE from the prompt preamble, making command echoes
+        // appear in the prompt colour).
         if (_colorStack.Count == 0)
             _parser.Ansi.SetStyle(TextStyle.Default);
     }
 
     /// <summary>
-    /// Scope bookkeeping after any stack unwind (bare FF FF pop, a C90 colour throw popping
-    /// several frames at once, or the C00 init_stack reset): recompute which scopes are still
-    /// open from the frames themselves and hand any that just ended to the parser, which owns
-    /// the end-of-scope actions (flushing FE captures, closing the prompt container, ...).
-    /// A scope ends exactly when the frame that opened it leaves the stack - inner nests
-    /// returning to the same depth cannot close it early, and a throw or reset that unwinds
-    /// several scopes at once closes them all in one call.
+    /// Scope bookkeeping after any stack unwind (bare FF FF pop, a C90 colour throw, or the C00
+    /// init_stack reset): recomputes which scopes are open from the frames and hands those that
+    /// just ended to the parser, which owns the end-of-scope actions (flushing FE captures, closing
+    /// the prompt container, ...). A scope ends when the frame that opened it leaves the stack.
     /// </summary>
     private void SettleScopes()
     {
@@ -253,11 +248,11 @@ internal sealed class Mud2C1Decoder
     }
 
     /// <summary>
-    /// C90+C01 colour throw: restore the colour stack to the depth recorded by the most
-    /// recent colour catch (mud2_FE4.txt: "the colour stack is restored to what it was when the
-    /// last colour catch was made"). Without this, rainbow wiz names (catch + per-letter
-    /// C99 pushes + throw) leave the stack permanently too deep, so the FEW context never
-    /// closes and all subsequent terminal output stays suppressed.
+    /// C90+C01 colour throw: restores the colour stack to the depth recorded by the most recent
+    /// colour catch (mud2_FE4.txt: "the colour stack is restored to what it was when the last
+    /// colour catch was made"). Rainbow wiz names are a catch, per-letter C99 pushes, then a throw;
+    /// without the restore the stack stays too deep, the FEW context does not close, and later
+    /// output stays suppressed.
     /// </summary>
     private void ThrowToCatch()
     {
@@ -270,8 +265,7 @@ internal sealed class Mud2C1Decoder
     }
 
     /// <summary>
-    /// Process one byte while in a C1-related parser state.
-    /// Returns the next <see cref="ParserState"/>.
+    /// Dispatches one byte by C1 parser state; returns the next state.
     /// </summary>
     internal ParserState ProcessByte(byte b, ParserState state, byte lead, List<byte> buf)
         => state switch
@@ -371,15 +365,14 @@ internal sealed class Mud2C1Decoder
 
     private ParserState OnFesData(byte b, List<byte> buf)
     {
-        // The data line ends at the first '\r' or '\n' once all 15 fields are present (the
-        // wire's trailing weather field); after exactly the documented 14 it waits on the next
-        // significant byte to tell a missing weather from a wrap (see below).
-        // Both checks are required: on narrow terminals the server wraps the line
-        // mid-stream (the plain-text content is ~51 chars; a phone may be <52 cols
-        // wide), so a line ending before all fields are present is a wrap - keep
-        // collecting. And in client mode the server can end the line with a bare CR
-        // ("\r\0") with the C255 pop, prompt container and FEW/FEI responses following
-        // immediately - waiting for a '\n' would swallow them all into this buffer.
+        // The data line ends at the first '\r' or '\n' once all 15 fields are present (the wire's
+        // trailing weather field); after exactly the documented 14 it waits on the next significant
+        // byte to tell a missing weather from a wrap (see below). EVIDENCE: on narrow terminals the
+        // server wraps the line mid-stream (the plain-text content is ~51 chars). A line ending
+        // before all fields are present is a wrap and collection continues. In client mode the
+        // server can end the line with a bare CR ("\r\0") with the C255 pop, prompt container and
+        // FEW/FEI responses following immediately, so waiting for a '\n' would swallow them into
+        // this buffer.
         if (b is (byte)'\r' or (byte)'\n')
         {
             int fields = FesFieldCount(buf);
@@ -491,8 +484,8 @@ internal sealed class Mud2C1Decoder
         // A C1 colour sequence inside the name (e.g. the C90 catch + per-letter C99
         // colours + C90 throw of a rainbow wiz name): hand the partial name to the
         // parser so the remaining segments accumulate across the colour codes via
-        // EmitChar; the name completes at the line's '\n'. 0xFF is NOT a continuation -
-        // a bare FF FF pop is the normal end-of-name terminator (handled below).
+        // EmitChar; the name completes at the line's '\n'. 0xFF is not a continuation: a bare FF FF
+        // pop is the normal end-of-name terminator (handled below).
         if (b >= 0x9B && b <= 0xFE)
         {
             _parser.BeginFewNameContinuation(
@@ -584,10 +577,10 @@ internal sealed class Mud2C1Decoder
         return ParserState.Normal;
     }
 
-    // A bracket that is never closed stops collecting here rather than reading on across lines.
+    // Capture cap for a bracket that is not closed.
     private const int StatusPhraseMaxBytes = 160;
 
-    // -- Phrase tables (matched only inside a C11 bracket - bounded, never a stream scan) --
+    // -- Phrase tables (matched only inside a C11 bracket) --
 
     // 11 02 enhance START: comparative-adjective phrases. Full needles are mutually distinct.
     private static readonly (string Needle, StatusEffectKind Kind, EffectSign Sign)[] StartPhrases =
@@ -601,7 +594,7 @@ internal sealed class Mud2C1Decoder
     ];
 
     // 11 03 enhance END: "[Some of] your magical <noun> has worn off". Matched by noun.
-    // ORDER MATTERS: "unfitness" contains "fitness", so it must be tested first.
+    // Order matters: "unfitness" contains "fitness", so it is tested first.
     // Buff nouns follow no single rule: STR/DEX use the stat name (strength/dexterity) but
     // STA uses "fitness" (the refresh/drain spells are themed around fitness, not stamina).
     // All six confirmed from session captures.
@@ -616,8 +609,8 @@ internal sealed class Mud2C1Decoder
     ];
 
     // Affliction START phrases (11 00, disabling), keyword-matched to supply a tooltip line.
-    // "gone deaf"/"gone blind" confirmed; dumb/cripple wording is a guess - a miss just falls
-    // back to the hardcoded tooltip, never mis-attributes.
+    // "gone deaf"/"gone blind" confirmed; dumb/cripple wording is a guess. A miss falls back to the
+    // hardcoded tooltip.
     private static readonly (string Needle, StatusEffectKind Kind)[] AfflictionPhrases =
     [
         ("deaf",    StatusEffectKind.Deaf),
@@ -627,39 +620,38 @@ internal sealed class Mud2C1Decoder
     ];
 
     /// <summary>
-    /// Resolve a C11-bracketed phrase to a status-effect change, or null if it's not one we track
-    /// (an ailment start/end, an unrecognised spell, etc.).
+    /// Resolves a C11-bracketed phrase to a status-effect change, or null when it is not a tracked
+    /// one (an ailment start/end, an unrecognised spell, etc.).
     /// </summary>
     private static StatusEffectChange? MatchStatusPhrase(string phrase, C11Capture capture)
     {
         var msg = phrase.Trim();
 
-        // TARGET GATE. The C11 spell codes fire for an effect landing on ANYONE in the room -
-        // NPCs and other players, not just us - and the phrase is the only target signal. Every
-        // status icon we track is about the LOCAL player, so a spell cast on a mob must not light
-        // one up. Self-phrases always begin "You " / "Your " (partial wear-offs "Some of your ");
-        // effects on others read "The zombie1 is now less adroit!", "Someone has gone blind!", or
-        // "<name> ... has become crippled!". All forms confirmed from session captures.
+        // Target gate: the C11 spell codes fire for an effect landing on anyone in the room (NPCs
+        // and other players), and the phrase is the only target signal. Status icons are about the
+        // local player, so only self-phrases pass: they begin "You " / "Your " (partial wear-offs
+        // "Some of your "); effects on others read "The zombie1 is now less adroit!", "Someone has
+        // gone blind!", or "<name> ... has become crippled!". All forms confirmed from session
+        // captures.
         if (!IsSelfPhrase(msg))
             return null;
 
         switch (capture)
         {
-            // Disabling family: glow + the afflictions (blind/deaf/dumb/cripple). Glow's on/off is
-            // ours ("glowing"); the icons for the afflictions are FES-driven, so their start is
-            // surfaced for its tooltip line and their end (11 01) says nothing the FES flag does not
-            // - with one exception, blindness, below.
+            // Disabling family: glow + the afflictions (blind/deaf/dumb/cripple). Glow's on/off comes
+            // from here ("glowing"); the affliction icons are FES-driven, so their start is surfaced
+            // for its tooltip line and their end (11 01) says nothing the FES flag does not, except
+            // blindness (below).
             case C11Capture.DisableStart when phrase.Contains("glowing", StringComparison.Ordinal):
                 return new StatusEffectChange(StatusEffectKind.Glow, EffectSign.Buff, EffectTransition.Started, msg);
             case C11Capture.DisableEnd when phrase.Contains("glowing", StringComparison.Ordinal):
                 return new StatusEffectChange(StatusEffectKind.Glow, EffectSign.Buff, EffectTransition.FullyWoreOff, msg);
             // "You have suddenly and magically regained your sight!" (verbatim, 22 occurrences).
-            // Reported although the icon does not need it, because the combat tracker's
-            // anonymous-opponent rule turns on whether the PLAYER can see and this is the earliest
-            // statement that sight is back - the FES flag agrees up to a heartbeat later. Keyed on
-            // "sight": the affliction table's own needles describe the START wordings and none of
-            // them appears in this sentence. The creature-side "The man has regained his
-            // visibleness!" cannot reach here - it is not a self-phrase, and carries no "sight".
+            // Reported although the icon does not need it: the combat tracker's anonymous-opponent
+            // rule turns on whether the player can see, and this is the earliest statement that
+            // sight is back (the FES flag agrees up to a heartbeat later). Keyed on "sight" because
+            // the affliction needles describe the start wordings. The creature-side "The man has
+            // regained his visibleness!" is not a self-phrase and carries no "sight".
             case C11Capture.DisableEnd when phrase.Contains("sight", StringComparison.Ordinal):
                 return new StatusEffectChange(StatusEffectKind.Blind, EffectSign.Buff, EffectTransition.FullyWoreOff, msg);
             case C11Capture.DisableStart:
@@ -714,9 +706,9 @@ internal sealed class Mud2C1Decoder
         }
 
         // End of dreamword - emit and reprocess the terminating byte.
-        // C (BLACK/CYAN) was already pushed onto the stack when we entered DreamwordData;
-        // do NOT call Apply again or the stack will have an extra entry that the server's
-        // subsequent \xFF\xFF pop cannot balance, leaving CYAN active for the rest of the line.
+        // The colour frame (BLACK/CYAN) was pushed on entering DreamwordData; Apply is not called
+        // again, or the stack would hold an extra entry the server's \xFF\xFF pop cannot balance
+        // (CYAN would stay active for the rest of the line).
         if (buf.Count > 0)
         {
             var word = Encoding.ASCII.GetString(buf.ToArray());
@@ -770,9 +762,9 @@ internal sealed class Mud2C1Decoder
         return ParserState.C95Data;
     }
 
-    // The FF FF after a C95 block's last line closes the code. C95 pushes no colour frame, so
-    // it must not reach PopColor, where it would unwind a frame pushed before the block. Every
-    // bare 95 and 95 02 block on the wire ends this way; anything else is handed back.
+    // The FF FF after a C95 block's last line closes the code. C95 pushes no colour frame, so the
+    // pair does not reach PopColor, which would unwind a frame pushed before the block. Every bare
+    // 95 and 95 02 block on the wire ends this way; anything else is handed back.
     private ParserState OnC95Close(byte b)
     {
         if (!_c95CloseSeenFf)
@@ -816,9 +808,8 @@ internal sealed class Mud2C1Decoder
     // -- C1 dispatch -----------------------------------------------------------
 
     /// <summary>
-    /// Dispatch based on the C1 lead byte and accumulated payload.
-    /// All callers must clear <paramref name="buf"/> after this returns (done in OnC1Ff1).
-    /// Returns the next ParserState (Normal, or a data-collection sub-state).
+    /// Dispatches on the C1 lead byte and accumulated payload; returns the next state (Normal or a
+    /// data-collection state). Callers clear <paramref name="buf"/> afterwards (OnC1Ff1 does).
     /// </summary>
     private ParserState Dispatch(byte lead, List<byte> buf)
     {
@@ -850,8 +841,8 @@ internal sealed class Mud2C1Decoder
 
             // -- C01 (0x9C): the prompt family - BLUE or LT_BLUE --------------
             // Code 01 is "invisibility brackets around the prompt" (mud2_fe4 section codes):
-            // {C01}{C255}                 -> BLUE/BLACK; in game mode this is the OUTER
-            //                               container that wraps the ENTIRE prompt
+            // {C01}{C255}                 -> BLUE/BLACK; in game mode this is the outer
+            //                               container that wraps the entire prompt
             // {C01}{C01..C03}{C255}       -> LT_BLUE/BLACK + enter game mode; the inner
             //                               prompt core (01 01 wiz / 01 02 mortal / 01 03 wiz-set)
             // {C01}{C04}{C255}|{C01}{C05}{C255} -> BLUE/BLACK (snoop/aux prompt indicators)
@@ -860,7 +851,7 @@ internal sealed class Mud2C1Decoder
             // not just the '*': '(*)' when invisible, plus snoop/rank indicators. The
             // outer push therefore opens the C1Scope.Prompt scope on its own frame; when
             // that frame unwinds, OnC1ScopesClosed shows/discards the capture per Clio's
-            // prompt_allowed gate (telnet.l:438-444).
+            // prompt_allowed gate (the {C01}{C255} prompt rule of telnet.l).
             case 0x9C:
             {
                 bool isGameModeVariant = b0 is 0x9C or 0x9D or 0x9E;
@@ -912,7 +903,7 @@ internal sealed class Mud2C1Decoder
                         // is the room-short line for the room the player logged in to.
                         // ClearLineStart() prevents a second consecutive C02+C01 on the same
                         // line from double-firing. SetPendingRoomShort() is read at '\n' emission
-                        // to gate RoomShortReady - only fired for line-start room shorts.
+                        // to gate RoomShortReady (fired for line-start room shorts).
                         if (_parser.AtLineStart)
                         {
                             _parser.ClearLineStart();
@@ -939,9 +930,9 @@ internal sealed class Mud2C1Decoder
             // {C03}{C01..}{C255} (non-treasure)                  -> CYAN/BLACK
             // {C03}{C02..}{C255} / {C03}{C03..}{C255} (trinkets, treasure) -> LT_CYAN/BLACK
             case 0x9E:
-                // C1Scope.ListedObject on every C03 variant: its only job is to mask an object's name
-                // out of an enclosing creature sentence (see C1Scope.ListedObject), and an object is an
-                // object whichever of the four classes it is in.
+                // C1Scope.ListedObject on every C03 variant: it masks an object's name out of an
+                // enclosing creature sentence (see C1Scope.ListedObject), whichever of the four classes
+                // the object is in.
                 if (b0 == 0x9B)                         Apply(GREEN,    BLACK, opens: C1Scope.ListedObject);
                 else if (b0 == 0x9C)                    Apply(CYAN,     BLACK, opens: C1Scope.ListedObject);
                 else                                    Apply(LT_CYAN,  BLACK, opens: C1Scope.ListedObject);
@@ -958,7 +949,7 @@ internal sealed class Mud2C1Decoder
             // everything else -> MAGENTA/BLACK
             case 0x9F:
                 // The presence variants (04 0x 01..05: here, arriving, departing, becoming visible,
-                // becoming invisible) bracket a sentence about a creature IN THE ROOM. Captured so the
+                // becoming invisible) bracket a sentence about a creature in the room. Captured so the
                 // Here list can tell a creature from an object - see C1Scope.CreatureText. The WHO-list
                 // variants (06..08) are excluded: they name creatures in a list, not in this room.
                 Apply(b0 == 0x9C ? LT_MAGENTA : MAGENTA, BLACK,
@@ -969,11 +960,10 @@ internal sealed class Mud2C1Decoder
                 // room contents of the FEI inventory list.
                 if (count == 2 && b0 is 0x9B or 0x9C && b1 is >= 0x9D and <= 0xA3)
                     Hint(StaleStats.Inventory);
-                // 04 0x 05 - "Normal creatures becoming invisible". Tag the line, because MUD2 does
-                // not stop reporting a creature it has made invisible, it stops NAMING it: every
-                // subsequent combat line about it says "someone" instead. CombatTracker needs to
-                // know this arrived to put the name back, and the code says so whatever the
-                // sentence turns out to be. See LineKind.CreatureInvisible.
+                // 04 0x 05, "Normal creatures becoming invisible": the line is tagged because later
+                // combat lines about the creature say "someone" instead of its name; CombatTracker
+                // uses the tag to restore the name. The tag comes from the code, not the sentence. See
+                // LineKind.CreatureInvisible.
                 if (count == 2 && b0 is 0x9B or 0x9C && b1 == 0xA0)
                     _parser.SetPendingKind(LineKind.CreatureInvisible);
                 return count == 2 && b1 == 0xA1 ? ParserState.FewPlayerData : ParserState.Normal;
@@ -1006,8 +996,10 @@ internal sealed class Mud2C1Decoder
                 return ParserState.Normal;
 
             // -- C06 (0xA1): LT_BLUE (magical/special) + txfes ---------------
-            // Exception: {C06}{C06}{C255} ("Something magical") -> LT_BLUE only, no txfes (Clio:581-584)
-            // All other variants -> txfes (Clio:562-580)
+            // Exception: {C06}{C06}{C255} ("Something magical") -> LT_BLUE only, no txfes (Clio
+            // telnet.l, the {C06}{C06}{C255} rule)
+            // All other variants -> txfes (Clio telnet.l, the rule group from {C06}{C255} to
+            // {C06}{C12}{C01}{C255})
             // All variants -> sound(6) (Clio sound.c)
             case 0xA1:
                 Apply(LT_BLUE, BLACK);
@@ -1017,23 +1009,21 @@ internal sealed class Mud2C1Decoder
                 // The reset is now precisely timed from this instant - signal the reset projection.
                 if (count == 1 && b0 == 0x9F)
                     _parser.EmitAutoResetInitiated();
-                // C06 C06 = "Something magical is happening." (Bartle: 06 06). On the wire this is
-                // the reset LANDING, not another warning: in both timed captures it arrives at
-                // warning + 119.995 s / + 119.997 s - i.e. exactly the 120 s the C06 C04 message
-                // promised - as the last in-world line, immediately followed by "(Persona saved on
-                // N)." and then, ~200 ms later, the "Option (H for help): " shell prompt. Two
-                // observations; there is no third and no counter-example in the corpus, and Bartle's
-                // own wording for the code is generic, so the consumer corroborates it against the
-                // reset countdown rather than trusting it alone (see MudSession.OnWorldResetLanded).
-                // Clio's own special-casing of this one C06 variant - the only one it does NOT
-                // txfes - agrees that there is nothing left to ask the server about here.
+                // C06 C06 = "Something magical is happening." (Bartle: 06 06). EVIDENCE: on the wire
+                // this is the reset landing, not another warning. In both timed captures it arrives
+                // at warning + 119.995 s / + 119.997 s (the 120 s the C06 C04 message gave), as the
+                // last in-world line, followed by "(Persona saved on N)." and, ~200 ms later, the
+                // "Option (H for help): " shell prompt. Two observations, no counter-example in the
+                // corpus; Bartle's wording for the code is generic, so the consumer corroborates it
+                // against the reset countdown (see MudSession.OnWorldResetLanded). Clio special-cases
+                // this variant, the only C06 it does not txfes.
                 if (count == 1 && b0 == 0xA1)
                     _parser.EmitWorldResetLanded();
                 Sound(6);
                 return ParserState.Normal;
 
             // -- C07 (0xA2): RED/BLACK + stamina hint (isolated hits) --------
-            // All C07 variants trigger txfes in Clio (telnet.l:587-620); isolated hits
+            // All C07 variants trigger txfes in Clio (the {C07} rules of telnet.l); isolated hits
             // change stamina, and the server usually follows with an inline "(sta/max)"
             // line - the debounced hint lets that update land before any probe.
             // Sound payload: count==0 -> 070000, count==1 -> 07NN, count==2 -> 07NNMM (Clio sound.c)
@@ -1050,7 +1040,8 @@ internal sealed class Mud2C1Decoder
 
             // -- C08 (0xA3): RED / WHITE / BLACK+RED (combat/death) ------------
             // {C08}{C01}{C255}|{C08}{C03}{C255} -> LT_RED/BLACK + txfes
-            // {C08}{C255}|{C08}{C00/C02/C04}{C255} -> RED/BLACK  (plain, NO txfes - Clio:633-636)
+            // {C08}{C255}|{C08}{C00/C02/C04}{C255} -> RED/BLACK (plain, no txfes; Clio telnet.l
+            //   has these four as one rule group)
             // {C08}{C05..C07/C09}{C255} -> WHITE/BLACK
             // {C08}{C08}{C255} -> BLACK/RED + txfes
             // {C08}{C10..C12}{C255} -> RED/BLACK + txfes
@@ -1066,25 +1057,24 @@ internal sealed class Mud2C1Decoder
                     case 0xA8:                 Apply(BLACK,   RED);   break;  // C13
                     default:                   Apply(RED,     BLACK); break;
                 }
-                // C10/C11/C12 are the three fight ENDS (withdraw / flee / other). Tag the line, so
-                // CombatTracker learns that a fight ended from the protocol rather than from the
-                // sentence: every unmatched-wording bug in that file - a creature's failed flee, the
-                // player's failed flee, "You can fight the wyvern no longer." naming a creature where
-                // every capture had a pronoun - arrived correctly coded and was missed anyway. The
-                // code cannot say WHICH creature, which is why the prose still matters; see
-                // LineKind.FightEnd.
+                // C10/C11/C12 are the three fight ends (withdraw / flee / other). The line is tagged
+                // so CombatTracker learns that a fight ended from the code rather than the sentence.
+                // The code cannot say which creature, so the prose still matters; see
+                // LineKind.FightEnd. EVIDENCE: the three missed wordings in docs/MUD2-fight-ends.md (a
+                // creature's failed flee, the player's failed flee, "You can fight the wyvern no
+                // longer.") were correctly coded on the wire.
                 if (count == 1 && b0 is 0xA5 or 0xA6 or 0xA7)
                     _parser.SetPendingKind(LineKind.FightEnd);
-                // And the start, the same way: 08 "Fight starts", which arrives as 08 00 - see
-                // LineKind.FightStart. This is what lets an opponent the player cannot see open
-                // its own fight: "Someone is about to attack you." carries it like every other start.
+                // The start is tagged the same way: 08 "Fight starts" arrives as 08 00 (see
+                // LineKind.FightStart). "Someone is about to attack you." carries it like every other
+                // start, so an opponent the player cannot see opens its fight.
                 if (count <= 1 && b0 == 0x9B)
                     _parser.SetPendingKind(LineKind.FightStart);
                 // Stamina hints: C00 (fight starts - 08 00 on the wire, or bare 08), C03 (they
                 // hit you - usually followed by an inline "(sta/max)" that cancels the probe),
                 // C05 (weapon change), C08 (you killed them), C10/C11/C12 (fight ends).
-                // NOT C01/C02/C04 (your hits and misses either way don't change YOUR
-                // stats - Clio txfes'd C01 but that just spammed probes every swing).
+                // Not C01/C02/C04: hits and misses either way do not change the player's stats
+                // (Clio txfes'd C01, which probed on every swing).
                 // Inventory hints: C05 (weapon change), C06 (dropped guard) - the held
                 // weapon shown in the FEI carry list may have changed.
                 {
@@ -1096,10 +1086,10 @@ internal sealed class Mud2C1Decoder
                     if (hint != StaleStats.None)
                         Hint(hint);
                 }
-                // C13: persona not updated (wiped) - zero the persona stats locally;
-                // no probe will bring them back. Also fire the dedicated PersonaWiped event so
-                // consumers can react to the unambiguous protocol signal instead of pattern-matching
-                // the rendered "Not updating persona." text (which any player chat line could contain).
+                // C13: persona not updated (wiped). The persona stats are zeroed locally (no probe
+                // brings them back) and PersonaWiped fires, so consumers use the protocol signal
+                // rather than the rendered "Not updating persona." text, which a chat line could
+                // contain.
                 if (count == 1 && b0 == 0xA8)
                 {
                     _parser.EmitStatsUpdate(new GameStatsSnapshot(
@@ -1117,15 +1107,12 @@ internal sealed class Mud2C1Decoder
             // everything else, {C09}{C01/C02/C03}{C255} (shouted/said/told words) included
             //                    -> LT_YELLOW/BLACK; each frame also names its SpeechPart - see SpeechStyle
             // mud2_FE4.txt: "09 Speaker of a message." - the 09 family is shout/say/tell/act/emote/social.
-            // Tag the line as Chat so the chat-view filter can show only these. To tighten the
-            // filter to speech-only, gate on b0 (0x9C=shout, 0x9D=say, 0x9E=tell); to widen it to
-            // wiz messages, add the same call under case 0xA5 (C10).
+            // The line is tagged Chat for the chat-view filter.
             case 0xA4:
-                // The chat scope keeps LineKind.Chat (and the ContinuesChat tag) on the
-                // continuation lines of a server-wrapped speaker message. Apply's
-                // first-frame-owns rule keeps the scope anchored to the outer C09 when the
-                // message nests an inner one (e.g. `says "<C09>oippoo</C09>"`), so the inner
-                // pop cannot end it one level too early.
+                // The chat scope keeps LineKind.Chat (and the ContinuesChat tag) on the continuation
+                // lines of a server-wrapped speaker message. Apply's first-frame-owns rule keeps the
+                // scope on the outer C09 when the message nests an inner one (e.g.
+                // `says "<C09>oippoo</C09>"`).
                 Apply(SpeechStyle(count, b0), opens: C1Scope.Chat);
                 _parser.SetPendingKind(LineKind.Chat);
                 // C09+C03 (tell): select tell alert variant from the finished line text.
@@ -1142,9 +1129,10 @@ internal sealed class Mud2C1Decoder
                 return ParserState.Normal;
 
             // -- C11 (0xA6): LT_RED (spells/abilities) ------------------------
-            // {C11}{C06}{C255}|{C11}{C09}{C255}|{C11}{C14}{C255} -> LT_RED, no txfes (Clio:675-685)
-            // All other single-byte payload variants, and bare {C11}{C255} (= 11 00, "Disabling
-            // spell starts") -> LT_RED + txfes + sound(11,NN) (Clio:687-713)
+            // {C11}{C06}{C255}|{C11}{C09}{C255}|{C11}{C14}{C255} -> LT_RED, no txfes (Clio telnet.l,
+            //   the rule group holding these three)
+            // All other single-byte payload variants -> LT_RED + txfes + sound(11,NN) (Clio telnet.l,
+            //   the {C11}{C00}{C255} ... {C11}{C21}{C255} rule group)
             case 0xA6:
                 Apply(LT_RED, BLACK);
                 if (count <= 1 && b0 is not (0xA1 or 0xA4 or 0xA9))
@@ -1154,13 +1142,13 @@ internal sealed class Mud2C1Decoder
                     Sound(11, b0 - 0x9B);
                 }
                 // -- Status-effect tracking (status-icons) ------------------------
-                // The C11 family brackets spell start/end. The sub-code gives WHEN + the CLASS
-                // of change but NOT the identity, so every case captures the bracketed phrase
-                // and MatchStatusPhrase resolves it:
+                // The C11 family brackets spell start/end. The sub-code gives when and the class of
+                // change, not the identity, so every case captures the bracketed phrase and
+                // MatchStatusPhrase resolves it:
                 //   11 00 (b0=0x9B) disabling starts | 11 01 (b0=0x9C) disabling ends
-                //     - blind/deaf/dumb/cripple/glow all share these; only GLOW is ours, matched
-                //       by phrase (FES flags cover the ailments). Without this gate, a deaf/etc.
-                //       ending ("regained your hearing") wrongly cleared the glow icon.
+                //     - blind/deaf/dumb/cripple/glow all share these; glow is matched by phrase (FES
+                //       flags cover the ailments), so a deaf/etc. ending ("regained your hearing")
+                //       does not clear the glow icon.
                 //   11 02 (b0=0x9D) enhancing starts | 11 03 (b0=0x9E) enhancing ends (wear-off)
                 //     - all six stat spells collapse here; the phrase gives stat + direction.
                 if (count <= 1)
@@ -1204,7 +1192,7 @@ internal sealed class Mud2C1Decoder
                 if (count == 2 && b0 == 0xA3 && b1 == 0x9D)
                 {
                     // FEX response: C12+C08+C02+C255 - the exits follow while the scope is open, as
-                    // ONE line of space-separated direction keywords (mud2_FE4.txt's example: "out
+                    // one line of space-separated direction keywords (mud2_FE4.txt's example: "out
                     // swampward southwest south southeast northwest"); the consumer splits it.
                     Apply(WHITE, BLACK, opens: C1Scope.FexResponse);
                     _parser.BeginFexResponse();
@@ -1237,9 +1225,12 @@ internal sealed class Mud2C1Decoder
 
             // -- C14 (0xA9): GREEN / BLACK+WHITE (weather/outdoor) + txfes ------
             // Most variants -> GREEN/BLACK + txfes; snow/frost -> BLACK/WHITE (non-wireplay)
-            // C01 (snow): conditional txfes when weather changed from non-snow (Clio:833-843)
-            // C02 (rain): conditional txfes when weather changed from non-rain (Clio:844-850)
-            // C04 variants: NO txfes (sweather only, Clio:875-885)
+            // C01 (snow): conditional txfes when weather changed from non-snow (Clio telnet.l, the
+            //   {C14}{C01}{C255} rule)
+            // C02 (rain): conditional txfes when weather changed from non-rain (Clio telnet.l, the
+            //   {C14}{C02}{C255} rule)
+            // C04 variants: no txfes (sweather only; Clio telnet.l, the
+            //   {C14}{C04}{C00..C03}{C255} rules)
             case 0xA9:
             {
                 bool emitTxFes = false;
@@ -1247,15 +1238,15 @@ internal sealed class Mud2C1Decoder
                 {
                     switch (b0)
                     {
-                        case 0x9B: // C00 -> GREEN/BLACK + always txfes (Clio:832)
+                        case 0x9B: // C00 -> GREEN/BLACK + always txfes (Clio {C14}{C00}{C255})
                             Apply(GREEN, BLACK);
                             emitTxFes = true;
                             break;
-                        case 0x9C: // C01 -> snow BLACK/WHITE + conditional txfes (Clio:833-843)
+                        case 0x9C: // C01 snow -> BLACK/WHITE, conditional txfes (Clio {C14}{C01}{C255})
                             Apply(BLACK, WHITE);
                             emitTxFes = _parser.CurrentWeather != 'S' && _parser.CurrentWeather != 'B';
                             break;
-                        case 0x9D: // C02 -> rain GREEN/BLACK + conditional txfes (Clio:844-850)
+                        case 0x9D: // C02 rain -> GREEN/BLACK, conditional txfes (Clio {C14}{C02}{C255})
                             Apply(GREEN, BLACK);
                             emitTxFes = _parser.CurrentWeather != 'R' && _parser.CurrentWeather != 'T';
                             break;
@@ -1269,18 +1260,18 @@ internal sealed class Mud2C1Decoder
                     bool isWhite = b1 == 0x9C || b1 == 0x9E; // C01 or C03 -> BLACK/WHITE
                     switch (b0)
                     {
-                        case 0x9E: // C03+xx -> always txfes (Clio:852-873)
+                        case 0x9E: // C03+xx -> always txfes (Clio {C14}{C03}{C00..C03}{C255})
                             Apply(isWhite ? BLACK : GREEN, isWhite ? WHITE : BLACK);
                             emitTxFes = true;
                             break;
-                        case 0x9F: // C04+xx -> NO txfes (sweather, Clio:875-885)
+                        case 0x9F: // C04+xx -> no txfes (sweather, Clio {C14}{C04}{C00..C03}{C255})
                             Apply(isWhite ? BLACK : GREEN, isWhite ? WHITE : BLACK);
                             break;
-                        case 0xA0: // C05+xx -> always txfes (Clio:887-895)
+                        case 0xA0: // C05+xx -> always txfes (Clio {C14}{C05}{C00..C01}{C255})
                             Apply(b1 == 0x9C ? BLACK : GREEN, b1 == 0x9C ? WHITE : BLACK);
                             emitTxFes = true;
                             break;
-                        case 0xA1: // C06+xx -> always txfes (Clio:897-899)
+                        case 0xA1: // C06+xx -> always txfes (Clio {C14}{C06}{C00..C02}{C255})
                             Apply(GREEN, BLACK);
                             emitTxFes = true;
                             break;
@@ -1336,7 +1327,7 @@ internal sealed class Mud2C1Decoder
                 return ParserState.Normal;
 
             // -- C18 (0xAD): WHITE + txfes (misc system messages) ------------
-            // {C18}{C00..C06}{C255} -> WHITE/BLACK + txfes + sound(18,NN) (Clio telnet.l:944-957, sound.c)
+            // {C18}{C00..C06}{C255} -> WHITE/BLACK + txfes + sound(18,NN) (Clio telnet.l, sound.c)
             case 0xAD:
                 Apply(WHITE, BLACK);
                 if (count == 1 && b0 >= 0x9B && b0 <= 0xA1) // C00..C06
@@ -1380,7 +1371,7 @@ internal sealed class Mud2C1Decoder
 
             // -- C90 (0xF5): catch()/throw() - color-stack save/restore -----
             // {C90}{C255} or {C90}{C00}{C255} -> colour catch: record the stack depth as a floor;
-            //                    NO colour change and NO push (mud2_FE4.txt: "90 Colour catch.
+            //                    no colour change and no push (mud2_FE4.txt: "90 Colour catch.
             //                    No colour change.")
             // anything else, e.g. {C90}{C01}{C255} -> colour throw: restore the stack to the last
             //                    catch point, undoing multiply-deep colour changes in a single
@@ -1441,10 +1432,9 @@ internal sealed class Mud2C1Decoder
 
             // -- C98 (0xFD): BLACK+BLUE or BLACK+MAGENTA ----------------------
             // {C98}.{C255}: even payload byte -> BLACK/BLUE, odd -> BLACK/MAGENTA
-            // Do NOT set PromptAllowed here - PromptAllowed must only be set by real game
-            // '\n' bytes so that the C01 prompt gate can distinguish a real prompt (which
-            // follows game content) from a FES heartbeat (which arrives with PromptAllowed=false
-            // because no game '\n' has occurred since the last prompt was displayed).
+            // PromptAllowed is not set here: only a real game '\n' sets it, so the C01 prompt gate can
+            // tell a real prompt (which follows game content) from a FES heartbeat (PromptAllowed is
+            // false: no game '\n' since the last prompt was displayed).
             case 0xFD:
                 if (count == 1)
                 {
@@ -1502,9 +1492,10 @@ internal sealed class Mud2C1Decoder
         // Each numeric field in the FES payload may be prefixed by C1 color sequences
         // (e.g. C89+args+C255 or C99+1byte) that encode the display color for that stat.
         // Clio extracts scolor via strchr(yytext,'\376') (= 0xFE, the C99 marker) and then
-        // finds the digit start with strpbrk (telnet.l:725-734). We do the same: build a
-        // plain-ASCII copy for field splitting by extracting only printable ASCII bytes,
-        // while separately capturing the C99 (0xFE + 1-byte) stamina color hint.
+        // finds the digit start with strpbrk (the {C12}{C08}{C01}{C255} front-end-score rule of
+        // telnet.l). The same here: a plain-ASCII copy
+        // for field splitting is built from the printable ASCII bytes, and the C99 (0xFE + 1-byte)
+        // stamina colour hint is captured separately.
         byte? staColorHint = null;
         var textBytes = new List<byte>(rawBytes.Count);
         for (var i = 0; i < rawBytes.Count; i++)

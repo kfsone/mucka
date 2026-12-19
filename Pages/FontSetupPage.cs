@@ -111,7 +111,6 @@ internal sealed class FontSetupPage : ContentPage
         {
             Text = "Mucka Text Wizard", TextColor = Colors.White, FontAttributes = FontAttributes.Bold, FontSize = Chrome(24),
         });
-        heading.FormattedText.Spans.Add(new Span { Text = "  (pun intended)", TextColor = Muted, FontSize = Chrome(13) });
 
         var menus = SizeSlider("Mucka text size", "Buttons, menus, the status bar and who is online.", _uiValue,
             UiFontScale.Min, UiFontScale.Max, _chromeStep, step => UiFontScaleState.Current.Step = step);

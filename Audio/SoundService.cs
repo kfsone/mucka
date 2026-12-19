@@ -18,8 +18,8 @@ internal static class SoundService
     // atomic) at session start and on settings apply; read on the TCP thread.
     private static volatile SoundSettings s_settings = new();
 
-    // Tell alerts (tell.wav / tell-*.wav) should never overlap; while one is in flight,
-    // subsequent tell alerts are dropped.
+    // Tell alerts (tell.wav / tell-*.wav) do not overlap: while one is in flight, later tell alerts
+    // are dropped.
     private static int s_tellPlaybackActive;
 
     // Cache of discovered mucka overrides for clio assets: sounds/clio.XXXX.wav -> sounds/mucka.XXXX.wav.
@@ -90,22 +90,15 @@ internal static class SoundService
     }
 
     /// <summary>
-    /// Plays a sound kept permanently open, for cases where WHEN it sounds matters.
+    /// Plays a sound kept permanently open, for sounds whose timing matters.
     ///
-    /// <para><see cref="Play"/> builds a fresh <c>MediaSource</c> and assigns <c>player.Source</c> on
-    /// every call, which makes WinRT open and buffer the file each time. The player pool avoids the
-    /// engine-init cost but not that per-play open, and its latency is both significant and VARIABLE -
-    /// fine for an event sound nobody is timing, useless for the combat metronome, whose entire job is
-    /// to sound a fixed distance either side of a tick boundary. Symptom when it was used: both clicks audibly trailing
-    /// the tick bar, and the offset differing from session to session, so one login sounded right and
-    /// the next did not.</para>
+    /// <para><see cref="Play"/> builds a <c>MediaSource</c> and assigns <c>player.Source</c> on every
+    /// call, so WinRT opens the file each time. EVIDENCE: with <see cref="Play"/> both metronome clicks
+    /// trailed the tick bar, by an offset that differed between sessions. Here the source is assigned
+    /// once per asset and replayed by seeking to zero; each asset holds its own player for the process
+    /// lifetime.</para>
     ///
-    /// <para>Here the source is assigned ONCE per asset and replayed by seeking back to zero, so the
-    /// only remaining latency is the audio path itself - small, and far more consistent. Each asset
-    /// holds its own player for the life of the process.</para>
-    ///
-    /// <para>Concurrency: safe to call from any thread. A single asset cannot overlap itself - seeking
-    /// to zero restarts it - which is what you want for a click.</para>
+    /// <para>Callable from any thread. An asset cannot overlap itself: seeking to zero restarts it.</para>
     /// </summary>
     public static void PlayPrepared(string assetName, int? volumePercent = null)
     {
@@ -119,9 +112,8 @@ internal static class SoundService
         player.Volume = Math.Clamp(volumePercent ?? s_volumePercent, 0, 100) / 100.0;
         try
         {
-            // Position is only settable once the session knows the
-            // duration; if it is not ready yet, Play() from wherever it sits still sounds, and the
-            // next click will be exact.
+            // Position is settable only once the session knows the duration (CanSeek); otherwise
+            // Play() sounds from the current position.
             var canSeek = player.PlaybackSession.CanSeek;
             if (canSeek)
                 player.PlaybackSession.Position = TimeSpan.Zero;
@@ -136,8 +128,8 @@ internal static class SoundService
             System.Diagnostics.Debug.WriteLine($"[SoundService] PlayPrepared failed for '{assetName}': {ex.Message}");
         }
 #elif UIKIT
-        // Never opens a file on the caller's thread: an asset that is not ready yet is opened on the
-        // thread pool and this click is skipped.
+        // An asset that is not ready is opened on the thread pool and this click is skipped; no file
+        // is opened on the caller's thread.
         if (!TryGetReadyMacPlayer(assetName, out var player))
         {
             PrepareSound(assetName);
@@ -237,15 +229,8 @@ internal static class SoundService
 #endif
 
     /// <summary>
-    /// Where an asset's audible content sits inside it - see <see cref="Mucka.Sounds.ClipSpan"/>. Null if
-    /// the file is missing or is not a PCM WAV.
-    ///
-    /// <para>The parsing lives in <see cref="Mucka.Sounds.WavProbe"/> rather than here: this class is
-    /// Windows-only and full of WinRT, and the metronome's bracket timing now depends on that
-    /// arithmetic, so it belongs somewhere the test project can link and exercise it. All this method
-    /// adds is asset-name resolution, which is this class's business.</para>
-    ///
-    /// <para>File I/O - call it once, off the UI thread. See CombatMetronome.SetEnabled.</para>
+    /// Audible span of an asset (<see cref="Mucka.Sounds.ClipSpan"/>), or null when the file is
+    /// missing or not a PCM WAV. File I/O: call once, off the UI thread.
     /// </summary>
     public static Mucka.Sounds.ClipSpan? WavClipSpan(string assetName)
         => Mucka.Sounds.WavProbe.Read(AssetPath(ResolveAssetName(assetName)));
@@ -261,12 +246,9 @@ internal static class SoundService
         return Path.GetFullPath(Path.Combine(root, assetName.Replace('/', Path.DirectorySeparatorChar)));
     }
 
-    /// <summary>Opens a sound for <see cref="PlayPrepared"/> ahead of time, so the first click of a
-    /// fight does not pay the open cost. Idempotent and a no-op except on Windows, Mac and iOS. <c>GetPreparedPlayer</c>
-    /// (Windows-only, so not a resolvable cref from a cross-platform doc comment) does a synchronous
-    /// <c>File.Exists</c> plus WinRT <c>MediaPlayer</c>/<c>MediaSource</c> construction, so it is
-    /// dispatched to the thread pool here rather than run on whatever thread calls this; callers
-    /// include page setup on the UI thread.</summary>
+    /// <summary>Opens a sound for <see cref="PlayPrepared"/> ahead of time, on the thread pool
+    /// (<c>GetPreparedPlayer</c> does synchronous file and WinRT work; it is Windows-only, so not a
+    /// resolvable cref). Idempotent; a no-op except on Windows, Mac and iOS.</summary>
     public static void PrepareSound(string assetName)
     {
 #if WINDOWS
@@ -284,7 +266,7 @@ internal static class SoundService
     {
         var resolvedAsset = ResolveAssetName(assetName);
         var nonOverlappingTell = IsTellAsset(resolvedAsset);
-        // Fire-and-forget; never block or throw on the caller (TCP) thread.
+        // Fire-and-forget: the caller (TCP) thread neither blocks nor sees an exception.
         _ = PlaySafeAsync(resolvedAsset, Math.Clamp(volumePercent ?? s_volumePercent, 0, 100), nonOverlappingTell);
     }
 
@@ -309,8 +291,8 @@ internal static class SoundService
         => assetName.StartsWith("sounds/tell", StringComparison.Ordinal)
         && assetName.EndsWith(".wav", StringComparison.Ordinal);
 
-    // Prefer app-local overrides when present: sounds/clio.1307.wav -> sounds/mucka.1307.wav.
-    // This keeps the protocol/catalog code-space stable (clio IDs) while allowing bespoke assets.
+    // An app-local override replaces a clio asset when present: sounds/clio.1307.wav ->
+    // sounds/mucka.1307.wav. Catalog code names stay the clio IDs.
     private static string ResolveAssetName(string assetName)
     {
         const string clioPrefix = "sounds/clio.";
@@ -387,20 +369,14 @@ internal static class SoundService
         return tcs.Task;
     }
 
-    // Reusing MediaPlayer instances avoids the per-play engine-init cost of spinning up a fresh
-    // WinRT media pipeline/audio session for every effect -- that cold-start latency (can be
-    // 1+ second) is barely noticeable for a single occasional sound, but stacks up badly in
-    // combat where several distinct clio sound codes fire in quick succession. Instead we keep a
-    // small pool of already-initialised players and hand out/return them around each play; only
-    // the very first few plays (or a burst deep enough to exhaust the pool) pay the cold-start cost.
+    // Pool of initialised MediaPlayers; each play rents one and returns it. Engine init is paid by
+    // the first plays and by a burst that exhausts the pool.
     private const int MaxPooledPlayers = 8;
     private static readonly object s_poolLock = new();
     private static readonly Stack<Windows.Media.Playback.MediaPlayer> s_playerPool = new();
 
-    // Dedicated, permanently-sourced players for PlayPrepared - see its remarks. Keyed by asset, never
-    // returned to the pool, deliberately never disposed: there are two of them (the metronome clicks)
-    // and they must stay open for the life of the process, because re-opening is the very cost this
-    // exists to avoid.
+    // Players for PlayPrepared (see its remarks), one per asset. Never returned to the pool or
+    // disposed; they stay open for the process lifetime.
     private static readonly Dictionary<string, Windows.Media.Playback.MediaPlayer?> s_prepared =
         new(StringComparer.Ordinal);
 
@@ -467,9 +443,8 @@ internal static class SoundService
         player.Dispose();
     }
 
-    /// <summary>Pre-creates a few pooled players up front so the first sounds of a session
-    /// (e.g. early combat right after logging in) don't each pay the cold-start engine-init cost.
-    /// Safe to call multiple times; a no-op once the pool is already warm.</summary>
+    /// <summary>Pre-creates pooled players so the first sounds of a session skip engine init. A no-op
+    /// once the pool is warm.</summary>
     public static void WarmUp(int count = 3)
     {
         lock (s_poolLock)
@@ -551,8 +526,8 @@ internal static class SoundService
         // app (ObjectDisposedException from InternalAVAudioPlayerDelegate.FinishedPlaying, seen on the
         // iOS simulator when the theme ended).
         player.FinishedPlaying += (_, _) => player.BeginInvokeOnMainThread(Finish);
-        // Backstop: a player that never reports finishing would otherwise hold the caller - and, for a
-        // tell alert, the flag that stops overlapping tells - for good.
+        // Backstop for a player that never reports finishing; it would otherwise hold the caller
+        // and, for a tell alert, the no-overlap flag.
         _ = Task.Delay(TimeSpan.FromSeconds(Math.Max(1.0, player.Duration) + 2.0)).ContinueWith(_ =>
         {
             try { Finish(); }

@@ -45,9 +45,8 @@ public sealed class SessionEndWatcherTests
             "(Persona saved on -11 = 189).",
             "Overall, you scored 189 points this game."));
 
-    /// <summary>The verb is not the discriminator: "scored" appears on a quit as readily as on a
-    /// death, because it tracks whether the session netted a gain. Keying on it was tried and the
-    /// wire corpus disproved it.</summary>
+    /// <summary>The verb is not the discriminator: the wire corpus has quits printing both "scored"
+    /// and "lost".</summary>
     [Theory]
     [InlineData("Overall, you scored 7,342 points this game.")]
     [InlineData("Overall, you lost 5 points this game.")]

@@ -18,7 +18,7 @@ public partial class App : Application
         SoundService.Play("mucka_theme.wav");
 
 #if DESKTOP
-        var importPath = Core.CommandLineArgs.Current.ImportPath;
+        var importPath = Core.LaunchArgs.Current.ImportPath;
 #else
         string? importPath = null;
 #endif
@@ -86,7 +86,7 @@ public partial class App : Application
 
     // Profile-mode launches title the window with the profile name so a specific instance is easy
     // to spot in the taskbar / process list; otherwise app + version.
-    private static string LaunchTitle => Core.CommandLineArgs.Current.Profile is { Length: > 0 } profile
+    private static string LaunchTitle => Core.LaunchArgs.Current.Profile is { Length: > 0 } profile
         ? profile
         : $"mucka {AppInfo.VersionString}";
 

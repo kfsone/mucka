@@ -140,10 +140,8 @@ public sealed class PersonaSessionBackfillTests : IDisposable
     /// <summary>
     /// A world reset ends the login as `reset`, not `died`.
     ///
-    /// <para>The replay used to skip <c>WorldResetLanded</c>, so the end-of-game summary that follows
-    /// a reset - identical to the one a death prints - was all the classifier saw, and the backfill
-    /// recorded `died` where the live path recorded `reset`. Two answers for one event, and being
-    /// idempotent, the wrong one was permanent.</para>
+    /// <para>The end-of-game summary that follows a reset is identical to the one a death prints, so
+    /// the backfill has to record `reset` where the live path does.</para>
     /// </summary>
     [Fact]
     public void AResetEndedLogin_IsNotRecordedAsADeath()
@@ -187,16 +185,11 @@ public sealed class PersonaSessionBackfillTests : IDisposable
     /// <summary>
     /// A login whose close the log never saw does not reach past the process that recorded it.
     ///
-    /// <para>It used to. An unclosed last login was attributed with no upper bound at all, and runs
-    /// are replayed oldest first, so the earliest such login claimed every fact row in the database
-    /// from its start to the end of time - including rows written by later runs, days afterwards, by
-    /// other personas. In the operator's own store that was 8,598 of 8,652 swings on one session, and
-    /// it was permanent: afterwards every later run "has sessions" and is skipped for ever. The
-    /// single-run tests around this one could not see it by construction.</para>
+    /// <para>Runs are replayed oldest first, so an unclosed login with no upper bound would claim every
+    /// fact row from its start onward, including rows written by later runs and other personas.</para>
     ///
-    /// <para>"The client was killed mid-game" is not the rare case it sounds like - it is what closing
-    /// Mucka while still logged in looks like. Twelve of the operator's finished runs end that
-    /// way.</para>
+    /// <para>"The client was killed mid-game" is ordinary: closing Mucka while still logged in leaves a
+    /// login with no recorded exit. Twelve of the operator's finished runs end that way.</para>
     /// </summary>
     [Fact]
     public void AnUnclosedLogin_DoesNotClaimALaterRunsRows()

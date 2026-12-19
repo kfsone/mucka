@@ -3,7 +3,7 @@ namespace MudSharp.Tests.Fixtures;
 /// <summary>
 /// Tests for line-start tracking and the RoomEntered / RoomShortReady events.
 ///
-/// The MUD2 room-short rule (Clio telnet.l:1218-1226): bold+GREEN (C02+C01) at column 0
+/// The MUD2 room-short rule (Clio telnet.l, scan_game_line): bold+GREEN (C02+C01) at column 0
 /// of a display line = the player is in this room. Column 0 means no text characters have
 /// been output on that line yet. Pure C1 color sequences do not advance the column.
 ///

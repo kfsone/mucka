@@ -124,7 +124,7 @@
                             Margin="12,0,12,8">
                         <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="4">
                             <Label Grid.Row="0" Grid.Column="0"
-                                   Text="New: look around MUD2 as a guest, without an account."
+                                   Text="Try MUD2 as a guest. No account needed."
                                    TextColor="#c9d1d9"
                                    FontSize="{core:ScaledFont 13}" />
                             <Label Grid.Row="0" Grid.Column="1"
@@ -139,7 +139,7 @@
                                 </Label.GestureRecognizers>
                             </Label>
                             <Button Grid.Row="1" Grid.Column="0"
-                                    Text="Look around as a guest"
+                                    Text="Try as a guest"
                                     Clicked="OnGuestIntroClicked"
                                     BackgroundColor="Transparent"
                                     TextColor="#58a6ff"
@@ -297,15 +297,15 @@
                     Margin="16,12,16,0"
                     MaximumWidthRequest="560">
                 <VerticalStackLayout Spacing="8">
-                    <Label Text="New: look around as a guest"
+                    <Label Text="Try MUD2 as a guest"
                            TextColor="White"
                            FontAttributes="Bold"
                            FontSize="{core:ScaledFont 16}" />
-                    <Label Text="You can try MUD2 without an account, to look around and see what it is like."
+                    <Label Text="No account needed."
                            TextColor="#c9d1d9"
                            FontSize="{core:ScaledFont 14}" />
                     <HorizontalStackLayout Spacing="20">
-                        <Button Text="Look around as a guest"
+                        <Button Text="Try as a guest"
                                 Clicked="OnGuestIntroClicked"
                                 BackgroundColor="Transparent"
                                 TextColor="#58a6ff"

@@ -205,30 +205,22 @@ public partial class GamePage : ContentPage
     // stops and is disposed on exactly the same transitions as the visual sweep - two renderings of
     // one clock, never two clocks.
     private readonly Mucka.Audio.CombatMetronome _combatMetronome = new();
-    // Last combat state the tick sweep was told about, so the sweep is started/stopped only on a real
-    // transition. SidePanelViewModel.Live changes on every combat event, every FES heartbeat and every
-    // 1 Hz tick; restarting a Composition animation on each of those would yank the bar back to empty
-    // several times a second.
+    // Whether the tick sweep is running; it starts and stops on a transition only, because
+    // SidePanelViewModel.Live changes on every combat event, FES heartbeat and 1 Hz tick.
     private bool _tickSweepRunning;
-    // The instant the current fight's tick lattice was started from. Both the visual sweep and the
-    // audible click are anchored to it, so they are two renderings of one clock - and so arming the
-    // metronome mid-fight joins the existing beat rather than starting a new one from the button
-    // press. MUD2's tick is exactly 2.000s and phase-locked, which is what makes a single anchor
-    // hold good for the length of a fight.
+    // The instant the current fight's tick lattice starts from; the visual sweep and the audible click
+    // share it (CombatTiming.TickMilliseconds).
     private DateTime? _tickPhaseAnchorUtc;
-    // Whether the audible tick is currently running. Tracked separately from the visual sweep because
-    // the two have different run conditions - see UpdateCombatMetronome.
+    // Whether the audible tick is running; its run conditions differ from the sweep's (see
+    // UpdateCombatMetronome).
     private bool _metronomeRunning;
-    // The anchor the click is currently aligned to. Held separately so a LATER, better anchor (the
-    // encounter's first swing, replacing "no idea yet") re-aligns the bracket instead of being
-    // ignored because the run state itself did not change.
+    // The anchor the click is aligned to; a later anchor (the encounter's first swing) re-aligns it.
     private DateTime? _metronomeAnchorUtc;
     private Microsoft.UI.Xaml.Controls.TextBox? _inputTextBox;
     private Microsoft.UI.Xaml.Controls.ScrollViewer? _inputScroller;   // _inputTextBox's inner ScrollViewer
     private Microsoft.UI.Xaml.UIElement? _fnButtonElement;   // Fn button, for right-tap -> settings
-    // Invariant #0's enforcement, entire. Built in AttachWindow, disposed in DetachWindow; see
-    // Behaviors/FocusGuard.cs - and do NOT start a second list of "elements that must not steal
-    // focus" anywhere in this file. That list is what FocusGuard replaced.
+    // Invariant #0 enforcement; built in AttachWindow, disposed in DetachWindow (Behaviors/FocusGuard.cs).
+    // A list of element names is rejected (CLAUDE.md, Invariant #0).
     private Mucka.Behaviors.FocusGuard? _focusGuard;
     // Window root element - holds the keyboard accelerators (hotkeys) and, only while in
     // scrollback, the temporary key handler. Kept so both can be torn down on disappear.
@@ -302,7 +294,7 @@ public partial class GamePage : ContentPage
         // The settings editor's Apply/Save may have changed the chat palette while it covered the
         // pane; repaint what the pane holds - live, scrollback or chat mode - in it now.
         if (_isFkeyEditorOpen) Terminal.InvalidateSurface();
-        // Whatever modal we pushed has handed control back, so neither is up any more.
+        // A modal pushed from this page has returned, so neither is open.
         _isFkeyEditorOpen = false;
         _fkeyEditorPage = null;
         _isGuidedLoginOverlayOpen = false;
@@ -328,8 +320,8 @@ public partial class GamePage : ContentPage
         }
         else
         {
-            // Returning from a modal we pushed ourselves (FkeyEditor, the Persona Login overlay):
-            // events and platform hooks are still active; just resume the timer.
+            // Returning from a modal pushed from this page (FkeyEditor, the Persona Login overlay):
+            // events and platform hooks are still active; resumes the timer.
             _antiIdleTimer?.Start();
         }
 
@@ -483,7 +475,7 @@ public partial class GamePage : ContentPage
         _antiIdleTimer.Interval = TimeSpan.FromSeconds(1);
         _antiIdleTimer.Tick += OnAntiIdleTick;
         _antiIdleTimer.Start();
-        _vm.SidePanel.InitializeFadeTimer(Dispatcher);
+        _vm.SidePanel.SetDispatcher(Dispatcher);
 
         // Catch-up drain: if any output arrived before OutputAvailable was subscribed above,
         // its wake-up fired into the void and left the VM's guard armed. This clears the guard
@@ -919,7 +911,7 @@ public partial class GamePage : ContentPage
         // Before the controller exists, which is what starts counting notices: the flow owns the sound
         // from that moment, so the view model must not also give it.
         _vm.BeginLoginFlow();
-        Mucka.Core.GuidedLogin.GuidedLoginController controller;
+        Mucka.Commands.GuidedLoginController controller;
         GuidedLoginViewModel loginVm;
         try
         {
@@ -945,13 +937,13 @@ public partial class GamePage : ContentPage
             mailItems = result.MailItems;
             // Not worth an alert if the session went away underneath us (an account logout also
             // exits game mode) -- the disconnect handling already tells the player.
-            if (result.Outcome == Mucka.Core.GuidedLogin.GuidedLoginOutcome.Failed
+            if (result.Outcome == Mucka.Commands.GuidedLoginOutcome.Failed
                 && result.FailureReason != null
                 && _vm.IsConnected)
             {
                 await DisplayAlertAsync(
-                    "Persona Login Failed",
-                    $"{result.FailureReason}\n\nYou can stay at the Option menu and continue manually.",
+                    "Could not enter the game",
+                    $"{result.FailureReason}\n\nYou can stay at the Option menu and choose your persona there.",
                     "OK");
             }
 
@@ -960,8 +952,8 @@ public partial class GamePage : ContentPage
             // Every other way of leaving the picker -- Escape, its own Cancel button, a stray
             // click outside it -- is Cancelled, and Cancelled always ends the connection, exactly
             // like cancelling the initial-connect picker in ConnectPage.
-            leftAtOptionMenu = result.Outcome == Mucka.Core.GuidedLogin.GuidedLoginOutcome.ManualAtOptionMenu;
-            endConnection = result.Outcome == Mucka.Core.GuidedLogin.GuidedLoginOutcome.Cancelled;
+            leftAtOptionMenu = result.Outcome == Mucka.Commands.GuidedLoginOutcome.ManualAtOptionMenu;
+            endConnection = result.Outcome == Mucka.Commands.GuidedLoginOutcome.Cancelled;
         }
         catch (Exception ex)
         {
@@ -987,8 +979,8 @@ public partial class GamePage : ContentPage
                 FocusInput();
         }
 
-        // Say so in the terminal: the overlay vanishing with no explanation is exactly the
-        // "no obvious indication of what happened" problem the headline was added to solve.
+        // Say so in the terminal: the overlay vanishing leaves the player with no indication of what
+        // happened.
         if (leftAtOptionMenu && _vm.IsConnected)
             _vm.NoteLeftAtOptionMenu(mailItems);
 
@@ -1258,17 +1250,11 @@ public partial class GamePage : ContentPage
             else MainThread.BeginInvokeOnMainThread(() => Terminal.ChatPalette = _vm.ChatPalette);
         }
 #if WINDOWS
-        // NOTE: there is deliberately NO branch here for GameViewModel.InputText.
-        //
-        // A branch that pushes the view model's text into the box on PropertyChanged is unsafe:
-        // BaseViewModel.Set raises nothing when the value is UNCHANGED, and since the accept path
-        // does not touch the view model's copy, that copy holds the last recalled value - so
-        // recalling a history entry equal to it would produce no notification, no push, and no
-        // visible change, while HistoryUp had already moved its index.
-        //
-        // What the box shows must be asserted by an explicit request, never inferred from whether a
-        // value changed. Every writer calls RequestSetText/RequestClear directly - see
-        // RegisterCommandInputBindings and SetInputText.
+        // GameViewModel.InputText is not pushed into the box on PropertyChanged: BaseViewModel.Set
+        // raises nothing for an unchanged value, and the accept path leaves the view model's copy at
+        // the last recalled value, so recalling an equal history entry would show no change while
+        // HistoryUp moved its index. Every writer calls RequestSetText/RequestClear directly (see
+        // RegisterCommandInputBindings and SetInputText).
 #endif
     }
 
@@ -1297,9 +1283,9 @@ public partial class GamePage : ContentPage
     private async Task ConfirmAndLeaveGameAsync()
     {
         var question = _vm.SidePanel.InCombat
-            ? "You are in combat. Leave the game and disconnect?"
-            : "Leave the game and disconnect?";
-        if (await DisplayAlertAsync("Disconnect", question, "Disconnect", "Stay"))
+            ? "You are in combat. Leave the game anyway?"
+            : "Leave the game?";
+        if (await DisplayAlertAsync("Leave game", question, "Disconnect", "Stay"))
             await LeaveGameAsync();
         else
             FocusInput();
@@ -1468,9 +1454,8 @@ public partial class GamePage : ContentPage
 #if WINDOWS
         if (_commandInput is not null)
         {
-            // Through the framework, not by hand, so the boundary stays a wall rather than a
-            // convention. The request also queues behind anything already typed, so a clicked name
-            // cannot land in the middle of a command in progress.
+            // Through the framework, not by hand: the request queues behind anything already typed,
+            // so a clicked name cannot land in the middle of a command in progress.
             _commandInput.RequestSetText(text, caretPos);
             _vm.InputText = text;
             return;
@@ -1810,13 +1795,9 @@ public partial class GamePage : ContentPage
     /// glow, so the two readouts never disagree about when it changed. Otherwise they are amber while a
     /// fight is live, and dark.</para>
     ///
-    /// <para><b>Live means not in the grace period.</b> InCombat already flips false the instant the
-    /// last tracked opponent dies or flees; the explicit `!IsCombatGracePeriod` is belt-and-braces
-    /// against the UI thread observing that flip a tick behind ClogWriter's own tail-only signal.</para>
+    /// <para>Live means InCombat and not <c>IsCombatGracePeriod</c> (ClogWriter's tail-only signal).</para>
     ///
-    /// <para><b>No motion, and that is a rule rather than an omission.</b> The panel owns the pulse;
-    /// several things pulsing on their own phases would be noise, not urgency. These are static colour
-    /// only, which is also why they cost the UI thread nothing (Invariant #1).</para>
+    /// <para>No motion: the panel owns the pulse. These are static colour only (Invariant #1).</para>
     /// </summary>
     private void UpdateCombatEdges()
     {
@@ -1838,30 +1819,21 @@ public partial class GamePage : ContentPage
     /// <summary>
     /// Runs the Combat Rail's tick meter: sweeping while a fight is live, empty and still otherwise.
     ///
-    /// <para>Gated on an actual transition rather than run on every notification, because
-    /// <c>Live</c> is republished on every combat event, every FES heartbeat and every 1 Hz tick -
-    /// restarting the animation each time would reset the bar to empty several times a second, which
-    /// is exactly the "it doesn't animate" symptom seen from the outside.</para>
+    /// <para>Starts and stops on a transition only, because <c>Live</c> is republished on every combat
+    /// event, FES heartbeat and 1 Hz tick.</para>
     ///
-    /// <para><b>The bar waits for the anchor.</b> Until the encounter's first swing lands there is no
-    /// known phase, so the bar stays empty - exactly the condition the click already obeys. The line
-    /// that flips InCombat is the reply to the player's own <c>kill</c>, and that phase is the
-    /// KEYSTROKE'S: a measured median ~1.0 s away from the real boundary, effectively at random -
-    /// sweeping from it would show a countdown that visibly jumps once the real anchor arrives, while
-    /// the click stays silent through the same window: two instruments on one panel disagreeing in
-    /// front of the player. A blank bar for up to one tick is the honest reading, and it is the price
-    /// of the two being one clock rather than two.</para>
+    /// <para>The bar stays empty until the encounter's first swing gives a phase, as the click does.
+    /// The line that flips InCombat is the reply to the player's own <c>kill</c>, whose phase is the
+    /// keystroke's. EVIDENCE: the kill reply lands a measured median of about 1.0 s from the real tick
+    /// boundary.</para>
     /// </summary>
     private void UpdateCombatTickSweep(Mucka.Combat.CombatLiveView live)
     {
-        // The visual sweep needs its native layer; the metronome does not, so its update sits outside
-        // this guard - the click must not depend on whether a Composition visual happens to exist.
+        // The metronome does not need the native layer, so its update is outside this guard.
         if (_combatTickSweep is not null)
         {
-            // The anchor is the encounter's first SWING, not the moment combat started - see
-            // SidePanelViewModel.TickPhaseUtc for why that is worth ~1 s of accuracy. A change of
-            // anchor restarts the sweep even if it was already running, because the first swing is
-            // usually the moment we learn the phase was wrong.
+            // The anchor is the encounter's first swing, not the moment combat started (see
+            // SidePanelViewModel.TickPhaseUtc). A changed anchor restarts a running sweep.
             var anchor = _vm.SidePanel.TickPhaseUtc;
             var shouldSweep = anchor is not null && TickIsMeaningful();
             if (shouldSweep != _tickSweepRunning || (shouldSweep && anchor != _tickPhaseAnchorUtc))
@@ -1879,20 +1851,10 @@ public partial class GamePage : ContentPage
     }
 
     /// <summary>
-    /// Whether there is a next swing to count down to - the single condition both renderings of the
-    /// tick obey.
-    ///
-    /// <para>`InCombat` alone should already be that condition - CombatTracker closes the encounter
-    /// the instant the last tracked NPC dies or flees, so nothing is left running the moment
-    /// `InCombat` flips false. `!IsCombatGracePeriod` is checked anyway as belt-and-braces: the
-    /// grace flag now tracks ClogWriter's tail-only state (the clog still draining trailing prose
-    /// up to the next prompt), which is purely a logging concern and must never imply anything is
-    /// still attacking, even if some future change ever let it outlive InCombat's own flip.</para>
-    ///
-    /// <para>So during grace there is nothing to time, and a bar counting down to a swing that will
-    /// never come is a lie told by an instrument. Same for the click: resuming calls Restart() and
-    /// begins at keyframe zero regardless, so there is no phase to preserve by running through grace
-    /// anyway.</para>
+    /// Whether there is a next swing to count down to; both renderings of the tick use it.
+    /// <c>InCombat</c> flips false when CombatTracker closes the encounter. The grace flag is
+    /// ClogWriter's tail-only state (a logging concern) and is excluded as well, so grace never
+    /// counts as live. Resuming restarts at keyframe zero, so no phase is kept through grace.
     /// </summary>
     private bool TickIsMeaningful()
     {
@@ -1901,10 +1863,8 @@ public partial class GamePage : ContentPage
     }
 
     /// <summary>
-    /// The audible tick: <see cref="TickIsMeaningful"/> plus the player having armed it. The rail
-    /// being on screen is part of that condition because the metronome's only switch is drawn on the
-    /// rail - clicking away while the panel is hidden gives the player a noise whose source they
-    /// cannot see and cannot silence without first finding the rail in the overflow menu.
+    /// The audible tick: <see cref="TickIsMeaningful"/> plus the player having armed it. The rail must
+    /// be visible because the metronome's switch is drawn on it.
     /// </summary>
     private void UpdateCombatMetronome()
     {
@@ -1914,25 +1874,20 @@ public partial class GamePage : ContentPage
         var shouldRun = _vm.SidePanel.IsCombatMetronomeEnabled && anchor is not null
             && TickIsMeaningful();
 
-        // Two copies of "the player armed the click" exist - the view model's property and the
-        // metronome's own Enabled. Reconciling them here, rather than relying on the rail's own
-        // HandlerChanged to do it, makes the order those two events fire in stop mattering.
+        // The view model's property and the metronome's own Enabled are two copies of "armed";
+        // reconciled here on every call.
         _combatMetronome.SetEnabled(_vm.SidePanel.IsCombatMetronomeEnabled);
 
         if (shouldRun == _metronomeRunning && anchor == _metronomeAnchorUtc)
             return;
 
         _metronomeAnchorUtc = anchor;
-        // Stop first even when starting: Start() is idempotent by design, so a running metronome
-        // would otherwise ignore a better anchor arriving.
+        // Stop first: Start is a no-op while running, so a better anchor would be ignored.
         _combatMetronome.Stop();
-        // Cache what ARMED, not what was wanted. A declined Start left _metronomeRunning true with no
-        // chain behind it, and every later call then matched the cache and returned early - one lost
-        // arming became silence for the rest of the fight.
+        // Caches what armed (Start can decline), not what was wanted.
         //
-        // TickIsMeaningful is re-asked at every beat, not just here: the beat runs on a thread-pool
-        // timer while this driver only learns a fight ended after a UI-thread hop, so between those
-        // two instants the predicate is the only thing that knows to stay quiet.
+        // TickIsMeaningful is also polled at every beat: the beat runs on a thread-pool timer, and
+        // this driver learns a fight ended only after a UI-thread hop.
         _metronomeRunning = shouldRun && _combatMetronome.Start(anchor!.Value, TickIsMeaningful);
         if (Mucka.Core.TickDiag.Enabled)
             Mucka.Core.TickDiag.Log(
@@ -3188,23 +3143,18 @@ public partial class GamePage : ContentPage
     }
 
     /// <summary>
-    /// Declares the command box's own keys. Registered once, dispatched by
-    /// <see cref="Mucka.Input.HotkeyRouter"/>, and every action runs OFF the keystroke - so adding a
-    /// key here is no longer a decision about the input path.
+    /// Declares the command box's own keys, dispatched by <see cref="Mucka.Input.HotkeyRouter"/>; each
+    /// action runs off the keystroke.
     ///
-    /// <para>These are the keys the box itself owns, as distinct from the app-wide hotkeys in
-    /// <see cref="RegisterHotkeyAccelerators"/>: the framework's router only sees keys while the box
-    /// has focus, which is exactly right for history recall and Escape.</para>
+    /// <para>These are the keys the box owns, as distinct from the app-wide hotkeys in
+    /// <see cref="RegisterHotkeyAccelerators"/>: the framework's router sees keys only while the box
+    /// has focus.</para>
     /// </summary>
     private void RegisterCommandInputBindings(Mucka.Input.CommandInput input)
     {
-        // History recall. The caret lands at the end of the recalled command via the surface's
-        // SetText, so there is no separate caret fix-up to forget any more.
-        // Push explicitly after running the command. NOT via PropertyChanged: recalling an entry that
-        // happens to equal the view model's current copy raises no notification (Set suppresses
-        // unchanged values), which silently left the box showing the wrong thing while the history
-        // index moved anyway. "The box must now show this text" is not conditional on what it held
-        // before.
+        // History recall; SetText places the caret at the end of the recalled command. The text is
+        // pushed explicitly, not via PropertyChanged: Set raises nothing when the recalled entry
+        // equals the view model's copy.
         input.Hotkeys.Bind((int)Windows.System.VirtualKey.Up, Mucka.Input.InputModifiers.None,
             "history-up", () =>
             {
@@ -3533,7 +3483,7 @@ public partial class GamePage : ContentPage
         _antiIdleTimer?.Stop();
         MainThread.BeginInvokeOnMainThread(async () =>
         {
-            await DisplayAlertAsync("Disconnected", "The server closed the connection.", "OK");
+            await DisplayAlertAsync("Game ended", "The game has ended.", "OK");
             if (_exitOnDisconnect)
             {
                 var window = Window ?? (Application.Current?.Windows is [var first, ..] ? first : null);

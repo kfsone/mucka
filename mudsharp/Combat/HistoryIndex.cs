@@ -38,14 +38,13 @@ public sealed class HistoryIndex
     private readonly Dictionary<string, IncrementalFightBucket> _byInstance =
         new(StringComparer.OrdinalIgnoreCase);
     // Keyed "group|weaponKey" where weaponKey uses FightHistory.NoWeaponKey for an unarmed/blank
-    // weapon - mirrors FightHistory.SummarizeByWeapon's own bucketing exactly.
+    // weapon - mirrors FightHistory.SummarizeByWeapon's bucketing.
     private readonly Dictionary<string, IncrementalFightBucket> _byGroupWeapon =
         new(StringComparer.OrdinalIgnoreCase);
     // Keyed by weapon alone, using "" (not NoWeaponKey) for unarmed - mirrors
-    // FightHistory.SummarizeWeaponGlobal's own (different!) convention exactly. Two separate
-    // null-weapon spellings already existed in the codebase before this index; preserving both
-    // distinctly here (rather than "fixing" them to agree) keeps every existing caller's output
-    // identical to what it was before this index replaced the corpus scan.
+    // FightHistory.SummarizeWeaponGlobal's convention, which differs from SummarizeByWeapon's. Both
+    // null-weapon spellings are preserved here (not "fixed" to agree) so this index returns what
+    // those summaries return.
     private readonly Dictionary<string, IncrementalFightBucket> _byWeaponGlobal =
         new(StringComparer.OrdinalIgnoreCase);
 

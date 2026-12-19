@@ -64,10 +64,9 @@ public sealed class FightHistoryStore
     {
         // Task.Run rather than relying on the awaits inside to yield. This is called fire-and-forget
         // from GameViewModel's constructor, i.e. ON the UI thread, and every step below (opening the
-        // file, applying the schema, the one-time import, the read) is synchronous SQLite work. An
-        // async method whose awaits all complete synchronously never leaves the thread it started on,
-        // which would put a file open and a whole-table scan directly on the typing path
-        // (Invariant #1).
+        // file, applying the schema, the read) is synchronous SQLite work. An async method whose
+        // awaits all complete synchronously never leaves the thread it started on, which would put a
+        // file open and a whole-table scan directly on the typing path (Invariant #1).
         var loaded = await Task.Run(LoadCore, cancellationToken).ConfigureAwait(false);
         if (loaded is null)
             return;

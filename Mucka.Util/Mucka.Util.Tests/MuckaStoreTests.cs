@@ -7,12 +7,10 @@ namespace Mucka.Util.Tests;
 /// <summary>
 /// The arbiter itself, driven directly rather than through a producer.
 ///
-/// <para>Everything here was previously covered only sideways, through <c>WireLogTests</c> and
-/// <c>FightHistoryStoreTests</c> - which means the properties those tests DEPEND on were never
-/// stated. The batch is all-or-nothing, a row that throws faults the store rather than being
+/// <para>The properties <c>WireLogTests</c> and <c>FightHistoryStoreTests</c> depend on are stated
+/// here: the batch is all-or-nothing, a row that throws faults the store rather than being
 /// swallowed, the fault is reported once, and <c>Dispose</c> is bounded. Each of those is a decision
-/// recorded in <c>docs/persistence-design.md</c>, and a decision nothing asserts is a decision that
-/// can be reversed by accident.</para>
+/// recorded in <c>docs/persistence-design.md</c>.</para>
 ///
 /// <para>Rows here are test doubles because the point is the arbiter's contract, not any particular
 /// table's SQL. They write into <c>wire</c> because it is the one table whose only foreign key is the
@@ -274,8 +272,8 @@ public sealed class MuckaStoreTests : IDisposable
     [Fact]
     public void A_row_that_throws_faults_the_store_reports_once_and_stops_accepting()
     {
-        // One failure policy, not two. The writers this replaced caught per row and carried on, which
-        // produces an error per row forever and never says the recording stopped being trustworthy.
+        // One failure policy: a row that throws faults the store, reported once. Catching per row
+        // would produce an error per row and never say the recording stopped being trustworthy.
         var failures = new List<string>();
         var store = new MuckaStore(DbPath, "test",
             onError: (context, _) => { lock (failures) failures.Add(context); });

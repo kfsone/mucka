@@ -7,20 +7,13 @@ namespace Mucka.Combat;
 /// Watches the live combat stream on the session Feed thread and appends one <see cref="FightRecord"/>
 /// to the history index per completed per-NPC fight.
 ///
-/// <para>Runs its own <see cref="FightAccumulator"/> set rather than reading the view-model's:
-/// SidePanelViewModel's aggregator lives on the UI thread and exists to drive display, while this
-/// lives on the Feed thread and exists to produce immutable rows. Sharing one instance across both
-/// threads would need locking on the typing hot path (Invariant #1). They consume the identical
-/// event stream through the same FightAccumulator type, so they cannot disagree about a tally.</para>
+/// <para>Runs its own <see cref="FightAccumulator"/> set on the Feed thread; SidePanelViewModel's
+/// aggregator lives on the UI thread, and sharing one instance would need locking on the typing path
+/// (Invariant #1). Both consume the same event stream through the same FightAccumulator type.</para>
 ///
-/// <para>Always records, as everything on this path now does (ClogWriter included). Nothing here is
-/// written while the player is not actually in a fight.</para>
-///
-/// <para><see cref="Dispose"/> is a belt-and-braces flush for whatever is still open at shutdown -
-/// the primary path is MudSession.Dispose calling CombatTracker.ForceEnd, whose InCombatChanged
-/// cascade already reaches <see cref="OnInCombatChanged"/> and flushes normally. This exists in
-/// case that wiring is ever bypassed or reordered; FlushLocked is idempotent (a no-op with nothing
-/// open), so calling it twice is harmless.</para>
+/// <para><see cref="Dispose"/> flushes whatever is still open at shutdown. The normal path is
+/// MudSession.Dispose calling CombatTracker.ForceEnd, whose InCombatChanged cascade reaches
+/// <see cref="OnInCombatChanged"/>. FlushLocked is a no-op with nothing open.</para>
 /// </summary>
 public sealed class FightHistoryRecorder : IDisposable
 {
@@ -46,9 +39,7 @@ public sealed class FightHistoryRecorder : IDisposable
     private DateTime _currentWeaponUtc;
     private static readonly TimeSpan PendingWeaponWindow = CombatTiming.PendingWeaponWindow;
     private readonly StaminaDeltaRelay _staminaRelay = new();
-    // Last score observed via the FES heartbeat. Unlike the stamina relay this needs no
-    // pending-relay dance: score has no "double-parsed on the same line" hazard the way an inline
-    // "(cur/max)" stamina delta does, so a plain carried-forward value is honest as-is.
+    // Last score total seen on a score-save line (OnScoreSave).
     private int? _lastKnownScore;
 
     // The login these fights belong to - persona_sessions.id. Threaded through so every alt's fights
@@ -63,8 +54,8 @@ public sealed class FightHistoryRecorder : IDisposable
     // mis-stamped with the PREVIOUS encounter's id.
     private string? _encounterUid;
 
-    // Context captured at ENCOUNTER start and stamped onto every fight in it. A joiner inherits the
-    // opening context because we never re-probe stats mid-encounter - see FightRecord's remarks.
+    // Context captured at encounter start and stamped onto every fight in it; a joiner inherits it
+    // (see FightRecord's remarks).
     private GameStatsSnapshot _encounterStats = GameStatsSnapshot.Empty;
     private StatusEffectState _encounterEffects = StatusEffectState.Empty;
     private string? _encounterRoom;
@@ -81,16 +72,11 @@ public sealed class FightHistoryRecorder : IDisposable
         {
             _lastStats = stats;
             ObserveStaminaLocked(stats.Stamina);
-            // Broadcast to every fight still open, not just the primary target: stamina is a
-            // player-scoped stat, not per-NPC, so a pack fight's concurrent rows all share the same
-            // readings (mirrors the existing WeaponEquip broadcast below). A resolved fight is
-            // skipped on purpose - that is what freezes its StaminaAtEnd/MinStamina at "last known
-            // while still open" instead of drifting into post-fight regen.
+            // Stamina is player-scoped, so every open fight takes the reading. A resolved fight is
+            // skipped, which freezes its StaminaAtEnd/MinStamina at the last value seen while open.
             //
-            // Score is deliberately NOT taken from here any more. The FES heartbeat's score is a
-            // sample: it says what the total happens to be when a heartbeat lands, which is a
-            // different fact from "the game told us the score changed". MUD2 announces every change
-            // explicitly on its own line, and OnScoreSave below is where that is read.
+            // Score is not read here: the FES heartbeat samples the total, while MUD2 announces each
+            // change on its own line (OnScoreSave).
             foreach (var fight in _fightOrder)
             {
                 if (fight.IsResolved)
@@ -112,10 +98,8 @@ public sealed class FightHistoryRecorder : IDisposable
             _personaSessionId = personaSessionId;
     }
 
-    /// <param name="encounterUid">The shared encounter id, stamped once by MuckaConnection and
-    /// handed to every consumer - see there. Not computed here any more: the swings table carries the
-    /// same value as its join key, and two consumers each reading their own clock would produce two
-    /// ids microseconds apart that no join would match.</param>
+    /// <param name="encounterUid">Encounter id stamped by MuckaConnection; the swings table joins on
+    /// the same value.</param>
     public void OnInCombatChanged(bool inCombat, string? encounterUid = null)
     {
         lock (_lock)
@@ -126,18 +110,13 @@ public sealed class FightHistoryRecorder : IDisposable
                 _encounterStats = _lastStats;
                 _encounterEffects = _lastEffects;
                 _encounterRoom = _lastRoom;
-                // The encounter's uid (see FightRecord.EncounterUid's remarks), supplied by the
-                // caller so this row and the swings table agree on it exactly. A fresh one is minted
-                // only when nobody supplied one, which is the unit-test and design-time path - a row
-                // keyed to itself is still better than an unkeyed one.
+                // The encounter uid (see FightRecord.EncounterUid) comes from the caller; one is
+                // minted here when none is supplied.
                 _encounterUid = encounterUid ?? Guid.NewGuid().ToString("N");
                 _fights.Clear();
                 _fightOrder.Clear();
-                // Adopt a weapon equipped moments before the client noticed the fight. Same problem
-                // Mucka.Combat.CombatTiming.PendingWeaponWindow documents, reached by a different route:
-                // this class does process events while out of combat, but clearing here threw the
-                // weapon away again, so history recorded UNARMED for fights fought with a broadsword.
-                // Display and history have to agree, and both have to be right.
+                // Keeps a weapon equipped within CombatTiming.PendingWeaponWindow before the client
+                // noticed the fight.
                 var now = DateTime.UtcNow;
                 _currentWeapon = _currentWeapon is not null && now - _currentWeaponUtc <= PendingWeaponWindow
                     ? _currentWeapon
@@ -151,15 +130,11 @@ public sealed class FightHistoryRecorder : IDisposable
 
     /// <summary>
     /// MUD2 announcing a score change: <c>(Persona saved on +38 = 19,214).</c> The total is
-    /// authoritative and is the only score this class records - see the remarks in OnStatsUpdated for
-    /// why the FES heartbeat's sampled figure is not the same fact.
+    /// authoritative and is the only score this class records.
     ///
-    /// <para><b>What this does NOT capture, and must not pretend to.</b> The award for a kill arrives
-    /// on the line AFTER the kill line, and the kill line is what closes the fight (and, when it takes
-    /// the last creature in the room, the whole encounter - so the rows are already written). So a
-    /// kill's own award is never in its own <c>score_at_end</c>. It does not need to be: the award is
-    /// its own row in <c>score_events</c>, with its own timestamp and delta, which is a better record
-    /// than a differenced pair could ever be. See SwingLedger.OnScoreSave.</para>
+    /// <para>The award for a kill arrives on the line after the kill line, which closes the fight, so a
+    /// kill's own award is not in its <c>score_at_end</c>. The award is its own row in
+    /// <c>score_events</c> (see SwingLedger.OnScoreSave).</para>
     /// </summary>
     public void OnScoreSave(ScoreSave save)
     {
@@ -256,45 +231,29 @@ public sealed class FightHistoryRecorder : IDisposable
                     break;
 
                 case CombatEventKind.NpcDied:
-                    // The creature died without our blow finishing it (poison, so far). Recorded as
-                    // NoMore, never Kill: the damage that killed it never crossed the wire, so a Kill
-                    // row here would feed the stamina-pool estimator a fight whose damage total is
-                    // missing its largest term. See FightOutcome.NoMore.
+                    // The creature died without the player's blow finishing it (poison is the observed
+                    // cause). Recorded as NoMore, not Kill; see FightOutcome.NoMore.
                     EndingFightForLocked(combatEvent)?.Resolve(FightOutcome.NoMore, combatEvent.TimestampUtc);
                     break;
 
                 case CombatEventKind.FightEndOther:
-                    // Only the forms that NAME their creature reach a fight here - FightForLocked
-                    // returns null for the pronoun forms, whose NpcName is null, so those still
-                    // persist as Unresolved. That is the intended split: "the game closed it without
-                    // a reason" (EndOther) must not be filed alongside "we never saw this fight end"
-                    // (Unresolved), which is the bucket to search when hunting the next unmatched
-                    // wording. See FightOutcome.EndOther.
+                    // Only the forms that name their creature reach a fight here; FightForLocked
+                    // returns null for the pronoun forms, which persist as Unresolved. See
+                    // FightOutcome.EndOther.
                     EndingFightForLocked(combatEvent)?.Resolve(FightOutcome.EndOther, combatEvent.TimestampUtc);
                     break;
 
                 case CombatEventKind.UnseenRowEnded:
-                    // Deliberately nothing: no line stated this Creature's ending - counting placed it,
-                    // or nothing did - so for the record its fight was never seen to end and stays
-                    // Unresolved. The live side resolves it so the rail stops drawing it. Its blows
-                    // while it was parked are in the unseen group's row either way.
+                    // No-op: no line stated this Creature's ending, so its fight stays Unresolved. The
+                    // live side resolves it. Its blows while parked are in the unseen group's row.
                     break;
 
                 case CombatEventKind.EncounterForceEnded:
-                    // Deliberately nothing. The client force-ended the encounter (reset, logout, room
-                    // change, app exit) and these fights are written as Unresolved, because for the
-                    // RECORD that is exactly true: no terminator for them was ever observed, and
-                    // Unresolved is the bucket this corpus is searched on when hunting a wording the
-                    // parser is missing. The reason IS recoverable - the encounter's clog carries the
-                    // EncounterForceEnded event with its "(forced end: <reason>)" raw text.
-                    //
-                    // The LIVE side diverges here on purpose: CombatStatsAggregator resolves the same
-                    // fights to FightOutcome.Interrupted, because its outcome drives whether the rail
-                    // keeps drawing a creature as an opponent, and "we never saw it end" renders as
-                    // "still swinging". Two accumulators, two questions. See FightOutcome.Interrupted.
-                    //
-                    // This case exists to document the no-op explicitly, rather than falling through
-                    // to the default silently.
+                    // No-op: the client force-ended the encounter (reset, logout, room change, app
+                    // exit) and these fights are written as Unresolved, since no terminator was
+                    // observed. The reason is in the encounter's clog (EncounterForceEnded event,
+                    // "(forced end: <reason>)"). CombatStatsAggregator resolves the same fights to
+                    // FightOutcome.Interrupted.
                     break;
 
                 case CombatEventKind.Withdrawn:
@@ -360,9 +319,8 @@ public sealed class FightHistoryRecorder : IDisposable
         foreach (var fight in _fightOrder)
         {
             var record = BuildRecord(fight, endedUtc);
-            // Remember when this engagement ended, so the NEXT one against the same instance name can
-            // say what it continues. Deliberately AFTER the row is built, so a fight can never point
-            // at itself, and deliberately outside the clear below, so it survives the encounter.
+            // Records when this engagement ended, for the next one against the same instance name.
+            // Set after the row is built, so a fight cannot point at itself; survives the clear below.
             _lastEngagementEndedMs[fight.NpcName] = record.EndedAtMs;
             _store.Append(record);
         }
@@ -408,12 +366,9 @@ public sealed class FightHistoryRecorder : IDisposable
             TheyMisses = fight.TheyMisses,
             ApproxDamageDone = fight.ApproxDamageDone,
             ApproxDamageTaken = fight.ApproxDamageTaken,
-            // A fight that reached a real resolution yet produced not one parsed swing is the
-            // signature of a character without fightbrief: narrative mode replaces every hit/miss
-            // line with flavour text we do not parse. Flag it so aggregates can exclude it rather
-            // than averaging in a spurious zero. An unresolved fight is NOT flagged - it may simply
-            // have been cut short before anyone swung. Nor is an unseen conclusion row: it never
-            // carries swings, because its blows are the group's.
+            // A resolved fight with no parsed swing is flagged NarrativeMode, so aggregates can
+            // exclude it. An unresolved fight and an unseen conclusion row (its blows are the
+            // group's) are not flagged.
             NarrativeMode = swings == 0 && fight.IsResolved && !_conclusionRows.Contains(fight),
             Room = _encounterRoom,
             Weather = _encounterStats.Weather.ToString(),
@@ -527,19 +482,12 @@ public sealed class FightHistoryRecorder : IDisposable
 
     private FightAccumulator? StartFightLocked(string npcName, CombatEvent combatEvent)
     {
-        // A fight may only be BORN inside an open encounter. _encounterUid is set when the
-        // encounter opens and nulled when it flushes, so this reads "no encounter is open" - and a
-        // named event arriving then is a trailing acknowledgment of something already recorded (MUD2
-        // stacks several end messages, and one can land after another has closed the fight). Creating
-        // a bucket for it resurrects the fight after its own flush, and the NEXT flush writes it out
-        // as a second, zero-swing row against a creature already recorded properly.
-        //
-        // Safe against the real event ordering: CombatTracker fires InCombatChanged(true) from Begin()
-        // BEFORE emitting the event that opened the fight, and Emits a closing event BEFORE End()
-        // closes the encounter - so every event belonging to a fight arrives while its encounter is
-        // open. Nothing legitimate is dropped here, and the weapon-tracking fields in the FightStart
-        // case are deliberately outside this guard (a weapon equipped moments before the client noticed the
-        // fight still has to be carried in - see OnInCombatChanged).
+        // A fight starts only inside an open encounter (_encounterUid is null when none is open). A
+        // named event arriving after the flush is a trailing end message; it must not create a
+        // second, zero-swing row. CombatTracker fires InCombatChanged(true) from Begin() before the
+        // event that opens the fight and emits a closing event before End(), so every fight event
+        // arrives with its encounter open. The weapon tracking in the FightStart case sits outside
+        // this guard (see OnInCombatChanged).
         if (_encounterUid is null)
             return null;
 
@@ -553,9 +501,8 @@ public sealed class FightHistoryRecorder : IDisposable
         else if (_lastEngagementEndedMs.TryGetValue(npcName, out var flushedEnded))
             previousEnded = flushedEnded;
 
-        // Seed the min/end trackers from whatever we already know at the instant this NPC joins -
-        // see FightAccumulator's constructor remarks for why (a one-sided fight may never trigger
-        // another stats reading before it resolves).
+        // Seeds the min/end trackers from what is known when this NPC joins (see FightAccumulator's
+        // constructor remarks).
         var fight = new FightAccumulator(
             npcName, combatEvent.TimestampUtc, _currentWeapon, _staminaRelay.LastKnown, _lastKnownScore);
         _fights[npcName] = fight;

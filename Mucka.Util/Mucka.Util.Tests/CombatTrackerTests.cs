@@ -535,9 +535,8 @@ public class CombatTrackerTests
     [Fact]
     public void NpcWeaponEquip_ZombieSwitchesToFork_IsClassifiedAndKeepsCombatOpen()
     {
-        // Confirmed live text (previously unseen in any capture): NPCs DO announce weapon use
-        // explicitly, distinct from the per-tick "The X hits/misses you." lines which never name
-        // a weapon.
+        // Confirmed live text: NPCs announce weapon use explicitly, distinct from the per-tick
+        // "The X hits/misses you." lines which never name a weapon.
         var (t, _, events) = NewTracker();
         t.Observe(Line("You attack the zombie, using the falchion as a weapon."), DateTime.UtcNow);
         t.Observe(Line("You miss the zombie."), DateTime.UtcNow);
@@ -630,7 +629,7 @@ public class CombatTrackerTests
         Assert.True(t.InCombat);
 
         t.Observe(Line("The wyvern drops dead, poisoned..."), t0.AddMilliseconds(50));
-        Assert.False(t.InCombat);   // the bug: this used to leave the encounter open forever
+        Assert.False(t.InCombat);   // no kill line follows; the death line alone closes the encounter
 
         var died = Assert.Single(events, e => e.Kind == CombatEventKind.NpcDied);
         Assert.Equal("wyvern", died.NpcName);

@@ -120,7 +120,7 @@ public static class ParticipantFacts
                 // the player's own damage brackets. This fight's bracket is preferred over history so a
                 // weapon swap, a dropped load or a magic buff moves the bands on the very next blow -
                 // nothing here latches. See MudSharp.Combat.DamagePrediction for what each evidence
-                // state buys and why this replaced a time-based forecast.
+                // state buys.
                 DamagePrediction.AfterBlows(1, vitality, pool, perBlow, fight.YourDamage, fight.RungCrossing),
                 DamagePrediction.AfterBlows(2, vitality, pool, perBlow, fight.YourDamage, fight.RungCrossing),
                 new SwingTempo(fight.YouHits, fight.YouMisses),

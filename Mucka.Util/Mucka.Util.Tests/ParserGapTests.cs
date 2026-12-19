@@ -329,9 +329,7 @@ public sealed class ParserGapTests
         Assert.Equal("axe0", aggregator.Snapshot(T0.AddSeconds(2)).CurrentWeapon);
     }
 
-    /// <summary>The window is short on purpose: MUD2's weapon is per-fight, dropped at fight end, and
-    /// <c>wield</c> is refused outside a fight - so an old equip says nothing about the fight starting
-    /// now, and adopting it would invent an armed fight from a stale line.</summary>
+    /// <summary>An equip older than the pending-weapon window is not adopted by a later fight.</summary>
     [Fact]
     public void AStaleWeaponEquip_IsNotAdoptedByALaterFight()
     {
@@ -519,9 +517,9 @@ public sealed class ParserGapTests
     /// terminating}..., so three of at least nine combinations are known and the rest will arrive
     /// the same expensive way unless the pattern covers them in advance.</summary>
     [Theory]
-    [InlineData("You feel your life concluding...")]      // the one it always matched
-    [InlineData("You feel your vitality stopping...")]    // Awlie, 2026-09-05
-    [InlineData("You feel your very soul terminating...")]// Bludgeon, 2026-09-05
+    [InlineData("You feel your life concluding...")]      // captured
+    [InlineData("You feel your vitality stopping...")]    // captured
+    [InlineData("You feel your very soul terminating...")]// captured
     [InlineData("You feel your life snatched away...")]
     [InlineData("You feel your life seizing up...")]
     [InlineData("You feel your very soul ceasing...")]
@@ -1012,8 +1010,8 @@ public sealed class ParserGapTests
         tracker.Observe(Line("Something hits you (116/120)."), T0.AddSeconds(2));
         tracker.Observe(Line("You miss something."), T0.AddSeconds(2));
 
-        // Both lines used to match nothing at all: the anonymous alternatives accepted only
-        // "someone", so a blind fight against an animal produced no swing events.
+        // The anonymous alternatives accept "something" as well as "someone", so a blind fight
+        // against an animal produces swing events.
         var hit = Assert.Single(seen, e => e.Kind == CombatEventKind.HitByNpc);
         Assert.Equal(AnonymousOpponent.Group, hit.NpcName);
         Assert.Equal(116, hit.RangeLow);

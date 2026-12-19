@@ -212,8 +212,8 @@ public sealed class HistoryIndexTests
     public void GetByWeapon_AndGetWeaponGlobalSummary_UseDifferentNullWeaponConventionsLikeTheOriginalCode()
     {
         // FightHistory.SummarizeByWeapon uses "(none)" for unarmed; SummarizeWeaponGlobal uses "".
-        // These two spellings already disagreed before this index existed - preserved here exactly,
-        // not "fixed" to agree, so no caller's output changes.
+        // The two spellings differ and are preserved here exactly, not "fixed" to agree, so no
+        // caller's output changes.
         var index = new HistoryIndex();
         index.Insert(Fight("rat0", weapon: null));
 

@@ -15,11 +15,9 @@ public class SessionDropContextTests
     /// <summary>
     /// A deliberate quit gets its own headline, not the server's last line, and shows no tail.
     ///
-    /// <para>The precedence this test used to claim in its name - that a <c>qq</c> inside the reset
-    /// finish-up window still classifies as Quit rather than Reset - is decided by
-    /// <c>GameViewModel.ClassifyDrop</c>, in the MAUI assembly, which nothing here calls. Asserting
-    /// <c>Reason != Reset</c> on a context the test itself constructed with <c>Quit</c> reads like a
-    /// check on that rule and is not one.</para>
+    /// <para>Not covered here: whether a <c>qq</c> inside the reset finish-up window classifies as Quit
+    /// rather than Reset. <c>GameViewModel.ClassifyDrop</c> decides that, in the MAUI assembly, which
+    /// nothing here calls.</para>
     /// </summary>
     [Fact]
     public void QuitHasItsOwnHeadline_AndShowsNoTail()
