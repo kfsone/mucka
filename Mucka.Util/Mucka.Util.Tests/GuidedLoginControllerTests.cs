@@ -22,15 +22,34 @@ public class GuidedLoginControllerTests
 
     private sealed class FakeShell : IGuidedLoginChannel
     {
-        private enum At { Motd, Option, NamePrompt, SexPrompt, Game }
+        private enum At { Motd, MotdPause, Option, NamePrompt, SexPrompt, Game }
 
         private At _at = At.Option;
+        private int _pausesLeft;
 
         /// <summary>The MOTD's "Skip the rest? (y/n)", answered with the banner.</summary>
         public void AskToSkipTheMotd()
         {
             _at = At.Motd;
             Prompt("Skip the rest? (y/n) ");
+        }
+
+        /// <summary>A MOTD of <paramref name="pages"/> notices, each ending on "Hit return.";
+        /// the return after the last is answered with the banner.</summary>
+        public void PauseTheMotd(int pages = 1)
+        {
+            _at = At.MotdPause;
+            _pausesLeft = pages;
+            Complete("ollie logged in on ttyp3.");
+            MotdPage();
+        }
+
+        private void MotdPage()
+        {
+            Complete("*********From: Foddy*********");
+            Complete("I'm delighted to announce that, from today, Heiach will be known as Heiach the");
+            Complete("*****************************");
+            Prompt("Hit return.");
         }
 
         public event Action<StyledLine>? LineReady;
@@ -73,6 +92,13 @@ public class GuidedLoginControllerTests
                 case At.Motd when line == "y":
                     _at = At.Option;
                     Banner();
+                    break;
+                case At.MotdPause when line == "" && --_pausesLeft > 0:
+                    MotdPage();
+                    break;
+                case At.MotdPause when line == "":
+                    _at = At.Option;
+                    Banner(loggedIn: false);
                     break;
                 case At.Option when line == "q":
                     LoggedOut = true;
@@ -132,10 +158,12 @@ public class GuidedLoginControllerTests
 
         public void Drop() => Disconnected?.Invoke(null);
 
-        /// <summary>The login banner up to the first Option prompt.</summary>
-        public void Banner(int mailItems = 0)
+        /// <summary>The login banner up to the first Option prompt. A MOTD has already printed the
+        /// "logged in on" line.</summary>
+        public void Banner(int mailItems = 0, bool loggedIn = true)
         {
-            Complete("ollie logged in on ttyp3.");
+            if (loggedIn)
+                Complete("ollie logged in on ttyp3.");
             Complete("  Welcome to MUD2");
             Complete("[Checking mail...]");
             Complete(mailItems > 0 ? $"[You have mail: {mailItems} items]" : "[You have no mail]");
@@ -229,6 +257,23 @@ public class GuidedLoginControllerTests
 
         Assert.Equal(GuidedLoginOutcome.Succeeded, result.Outcome);
         Assert.Equal(["y", "p", "Ollie"], h.Shell.Sent);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task EachMotdPauseBeforeTheBannerIsAnsweredWithAReturn(int pages)
+    {
+        using var h = new Harness(AtLogin("Ollie"));
+        IReadOnlyList<StyledLine>? splash = null;
+        h.Controller.SplashTextReady += lines => splash = lines;
+        h.Shell.PauseTheMotd(pages);
+
+        var result = await h.RunAsync();
+
+        Assert.Equal(GuidedLoginOutcome.Succeeded, result.Outcome);
+        Assert.Equal([.. Enumerable.Repeat("", pages), "p", "Ollie"], h.Shell.Sent);
+        Assert.Equal(["  Welcome to MUD2"], splash!.Select(l => l.PlainText));
     }
 
     [Fact]

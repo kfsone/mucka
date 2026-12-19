@@ -66,6 +66,12 @@ public static class ShellText
     /// Guided login answers "y" to whichever of these actually appears.</summary>
     public static bool IsYesNoPrompt(string normalized) => ContainsPhrase(normalized, "(y/n)");
 
+    /// <summary>The MOTD's pause before the banner. Captured from mud2.co.uk at the end of a notice:
+    /// "*****************************\r\n\u001B[0;7mHit return.\u001B[0m\u001B[1;37;40m", with no line
+    /// end after it. Matched as the whole line so notice prose that mentions it is not a pause.</summary>
+    public static bool IsHitReturnPrompt(string normalized)
+        => normalized.Equals("hit return.", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The "&lt;account&gt; logged in on &lt;tty&gt;." line - the splash/banner proper starts
     /// immediately after this (skipping over any MOTD/notice text and y/n prompt in between).</summary>
     public static bool IsLoggedInLine(string normalized) => ContainsPhrase(normalized, "logged in on");
@@ -230,7 +236,8 @@ public static class ShellText
     /// help):" prompt. The range starts right after the "&lt;account&gt; logged in on..." line --
     /// unless a "(y/n)" prompt (MOTD-skip, session-usurp, etc) appears before the banner, in which
     /// case it starts right after that prompt (and its bare "y"/"n" answer-echo line, if any)
-    /// instead, discarding whatever MOTD/notice text came with it. The range ends right before
+    /// instead, discarding whatever MOTD/notice text came with it. A "Hit return." pause discards
+    /// the notice the same way: the range starts after the last one. The range ends right before
     /// "[Checking mail...]". Returns null if there's nothing left in range (or the "logged in on"
     /// landmark was never seen).
     /// </summary>
@@ -255,6 +262,15 @@ public static class ShellText
             if (start < plainLines.Count && NormalizeWhitespace(plainLines[start]) is "y" or "n")
                 start++;   // leftover echo of our answer to the prompt
             break;
+        }
+
+        for (var i = plainLines.Count - 1; i >= start; i--)
+        {
+            if (IsHitReturnPrompt(NormalizeWhitespace(plainLines[i])))
+            {
+                start = i + 1;
+                break;
+            }
         }
 
         var end = plainLines.Count;

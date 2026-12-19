@@ -186,13 +186,13 @@ public sealed class GuidedLoginController : IDisposable
             }
             else
             {
-                // Some servers (mud2.com) show a "Skip the rest? (y/n)" MOTD prompt before the login
-                // splash/banner; others (mud2.co.uk) go straight to the banner. Answer "y" if asked,
-                // then capture everything up to the FIRST "Option" prompt as the splash/banner for the
-                // tiny-font preview. MudLoginHandler already sent login/account/password and the
-                // client-mode entry on that first "Option" prompt; it reappears a second time once the
-                // server has answered the client-mode entry -- that second occurrence is when
-                // the shell is actually idle and ready for our own commands.
+                // A MOTD may stand before the login splash/banner: mud2.com asks "Skip the rest? (y/n)",
+                // mud2.co.uk pauses on "Hit return.", and with no MOTD the banner comes straight away.
+                // Answer whichever is asked, then capture everything up to the FIRST "Option" prompt as
+                // the splash/banner for the tiny-font preview. MudLoginHandler already sent
+                // login/account/password and the client-mode entry on that first "Option" prompt; it
+                // reappears a second time once the server has answered the client-mode entry -- that
+                // second occurrence is when the shell is actually idle and ready for our own commands.
                 var sawFirstOption = await NegotiateBannerAsync(ct).ConfigureAwait(false);
                 if (_loginRejected)
                 {
@@ -354,7 +354,8 @@ public sealed class GuidedLoginController : IDisposable
     /// <summary>
     /// Waits for the first "Option (H for help):" prompt, answering any "(y/n)" confirmation prompt
     /// with "y" if the server shows one before then -- mud2.com may ask to skip the rest of the MOTD,
-    /// or to usurp an existing session under the same account; mud2.co.uk typically asks neither.
+    /// or to usurp an existing session under the same account. Each MOTD "Hit return." pause
+    /// (mud2.co.uk) is answered with a bare line.
     /// Fires <see cref="SplashTextReady"/> with the real login splash/banner (ASCII logo etc), as
     /// extracted by <see cref="ShellText.ExtractSplashRange"/> from the whole buffer accumulated
     /// since connecting -- see that method for exactly what's included/excluded.
@@ -363,6 +364,7 @@ public sealed class GuidedLoginController : IDisposable
     {
         var deadline = DateTime.UtcNow + LandmarkTimeout;
         var promptAnswered = false;
+        var pausesAnswered = 0;
         while (true)
         {
             // Task.Delay(remaining, ct) does NOT throw when ct is already cancelled -- it just
@@ -396,6 +398,14 @@ public sealed class GuidedLoginController : IDisposable
             {
                 promptAnswered = true;
                 _conn.SendLine("y");
+            }
+
+            // The buffer keeps every pause already answered, so each new one is found by count.
+            var pauses = snapshot.Count(l => ShellText.IsHitReturnPrompt(ShellText.NormalizeWhitespace(l.PlainText)));
+            for (; pausesAnswered < pauses; pausesAnswered++)
+            {
+                _conn.SendLine(string.Empty);
+                deadline = DateTime.UtcNow + LandmarkTimeout;
             }
 
             if (ShellText.IsShellOptionPrompt(normalized))

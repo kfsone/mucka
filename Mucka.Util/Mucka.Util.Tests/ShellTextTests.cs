@@ -1,3 +1,6 @@
+using System.Text;
+using MudSharp.Models;
+using MudSharp.Session;
 using Mucka.Commands;
 
 namespace Mucka.Util.Tests;
@@ -337,6 +340,64 @@ public class ShellTextTests
     {
         Assert.Equal("a b c", ShellText.NormalizeWhitespace("  a\r\u0000\r\nb\tc  "));
         Assert.Equal(string.Empty, ShellText.NormalizeWhitespace(""));
+    }
+
+    /// <summary>One socket read from mud2.co.uk, the MOTD up to its pause, account ID masked.</summary>
+    private const string MotdPauseRead =
+        "\u001B[1;37;40mOK\r\n\u001B[1;37;40m\u001B[f\u001B[2JZ00000000 logged in on pts/0.\r\n"
+        + "****11-DEC-26****22:04:17****\r\n*********From: Foddy*********\r\n\r\n"
+        + "I'm delighted to announce that, from today, Heiach will be known as Heiach the\r\n"
+        + "arch-wizard. Please join me on congratulating him.\r\n\r\nFoddy\r\n"
+        + "*****************************\r\n\u001B[0;7mHit return.\u001B[0m\u001B[1;37;40m";
+
+    [Fact]
+    public void TheCapturedMotdPauseReachesTheShellAsOneHitReturnLine()
+    {
+        using var session = new MudSession();
+        var lines = new List<StyledLine>();
+        session.LineReady += lines.Add;
+
+        session.Feed(Encoding.ASCII.GetBytes(MotdPauseRead));
+        session.EmitPartial();
+
+        var pause = Assert.Single(lines, l => ShellText.IsHitReturnPrompt(ShellText.NormalizeWhitespace(l.PlainText)));
+        Assert.True(pause.IsPartial);
+        Assert.Same(lines[^1], pause);
+    }
+
+    [Theory]
+    [InlineData("Hit return to see the rest of the notice.")]
+    [InlineData("hit return")]
+    public void NoticeProseIsNotAHitReturnPause(string text)
+        => Assert.False(ShellText.IsHitReturnPrompt(ShellText.NormalizeWhitespace(text)));
+
+    [Fact]
+    public void ExtractSplash_SkipsAMotdEndingInHitReturn()
+    {
+        // The MOTD lines are captured from mud2.co.uk. What follows the return has not been captured;
+        // the banner lines are the mud2.com ones from the test below.
+        var lines = new List<string>
+        {
+            "Z00000000 logged in on pts/0.",
+            "****11-DEC-26****22:04:17****",
+            "*********From: Foddy*********",
+            "",
+            "I'm delighted to announce that, from today, Heiach will be known as Heiach the",
+            "arch-wizard. Please join me on congratulating him.",
+            "",
+            "Foddy",
+            "*****************************",
+            "Hit return.",
+            "                    ___\\_\\_\\_\\_  (c) 2026 MUSE Ltd.",
+            " [P]  Play the game",
+            "[Checking mail...]",
+            "[You have no mail]",
+            "Option (H for help): ",
+        };
+
+        var splash = ShellText.ExtractSplash(lines);
+
+        Assert.Equal("___\\_\\_\\_\\_  (c) 2026 MUSE Ltd.\n [P]  Play the game", splash);
     }
 
     [Fact]
